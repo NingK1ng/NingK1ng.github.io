@@ -1,0 +1,5 @@
+# Publication is paused. Revert this commit to restore the static site.
+exclude:
+  - "*"
+include:
+  - site-paused.html
