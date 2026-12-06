@@ -1,0 +1,35 @@
+---
+import { continuationOf, shortDay } from '../lib/writing.js';
+
+interface Entry { key: string; day: string; first: string; title: string; href?: string; reason?: string; continued?: boolean }
+const { entries } = Astro.props as { entries: Entry[] };
+
+// Newest first, under the year; the first entry of each day carries the day as its anchor.
+const sorted = [...entries].sort((a, b) => b.day.localeCompare(a.day) || b.key.localeCompare(a.key));
+const years = new Map<string, Entry[]>();
+for (const entry of sorted) years.set(entry.day.slice(0, 4), [...(years.get(entry.day.slice(0, 4)) ?? []), entry]);
+const anchored = new Set<string>();
+let i = 0;
+const anchor = (day: string) => (anchored.has(day) ? undefined : (anchored.add(day), day));
+---
+{entries.length === 0 && <p class="empty rise" lang="en">Nothing here yet.</p>}
+{[...years].map(([year, list]) => (
+  <section>
+    <h2 class="year rise" style={`--i: ${i++}`}>{year}</h2>
+    <ol class="entries">
+      {list.map((entry) => {
+        const Row = entry.href ? 'a' : 'span';
+        const row = entry.href ? { href: entry.href } : { class: 'sealed', tabindex: 0, 'data-reason': entry.reason };
+        return (
+          <li class:list={['entry rise', { untitled: !entry.title }]} id={anchor(entry.day)} style={`--i: ${i++}`}>
+            <Row {...row}>
+              <span class="d">{shortDay(entry.day)}</span>
+              {entry.title && <span class="entry-title"><span class="draw">{entry.title}</span></span>}
+              {entry.continued && <span class="tag">{continuationOf(entry.first, entry.day)}</span>}
+            </Row>
+          </li>
+        );
+      })}
+    </ol>
+  </section>
+))}

@@ -1,0 +1,52 @@
+---
+import '../styles/global.css';
+
+interface Props {
+  title?: string;
+  section?: 'home' | 'science' | 'fiction';
+  description?: string;
+  noindex?: boolean;
+  wide?: boolean;
+}
+const { title, section = 'home', description = 'I make human slop instead of AI slop.', noindex = false, wide = false } = Astro.props;
+---
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title ? `${title} · Ning` : 'Ning'}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#FFFFFF" />
+    {noindex && <meta name="robots" content="noindex, nofollow" />}
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script is:inline>
+      // The owner's browser holds a write token; only there do the write links appear.
+      try { if (localStorage.getItem('write:token')) document.documentElement.classList.add('owner'); } catch {}
+    </script>
+  </head>
+  <body class:list={{ wide }}>
+    <header class="site">
+      <div class="brand">
+        <a href="/" class="name" aria-describedby="motto">Ning</a>
+        <span class="motto" id="motto" lang="en">I make human slop instead of AI slop.</span>
+      </div>
+      <nav lang="en" aria-label="Columns">
+        <a href="/science/" class:list={{ here: section === 'science' }} aria-current={section === 'science' ? 'page' : undefined}>Science{section === 'science' && <span class="dot" />}</a>
+        <a href="/fiction/" class:list={{ here: section === 'fiction' }} aria-current={section === 'fiction' ? 'page' : undefined}>Fiction{section === 'fiction' && <span class="dot" />}</a>
+      </nav>
+    </header>
+    <main>
+      <slot />
+    </main>
+    <script is:inline>
+      // Without a cursor, a tap on the name shows the line on the home page instead of reloading it.
+      document.querySelector('.name').addEventListener('click', (event) => {
+        if (location.pathname === '/' && matchMedia('(hover: none)').matches) {
+          event.preventDefault();
+          event.currentTarget.parentElement.classList.toggle('open');
+        }
+      });
+    </script>
+  </body>
+</html>

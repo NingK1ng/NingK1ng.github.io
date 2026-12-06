@@ -1,0 +1,96 @@
+---
+import Base from '../layouts/Base.astro';
+import Heatmap from '../components/Heatmap.astro';
+import fictionActivity from '../../data/fiction-activity.json';
+import { science, fiction } from '../lib/entries.js';
+import { dayOf, opening, shortDay, writingDay } from '../lib/writing.js';
+
+const today = writingDay(Date.now());
+const sci = await science();
+const fic = await fiction();
+// 白 reports how much was written each day, published or not; only these totals leave the phone.
+const fictionCounts: Record<string, number> = fictionActivity;
+
+const picks = sci.posts.toReversed().map((post) => ({
+  href: `/science/${post.id}/`,
+  date: shortDay(dayOf(post.id)),
+  title: post.data.title ?? '',
+  opening: opening(post.body ?? ''),
+}));
+const ranges = { month: '1 month', half: '6 months', year: '1 year' };
+---
+<Base>
+  <section class="activity rise" style="--i: 0" data-range="month" aria-label="Writing each day">
+    <button class="range-toggle" type="button" lang="en" aria-label="Change the span shown"><span>{ranges.month}</span></button>
+    <div class="maps">
+      <Heatmap label="Science" tone="science" counts={sci.counts} linked={sci.entries.map((e) => e.day)} href="/science/" today={today} />
+      <Heatmap label="Fiction" tone="fiction" counts={fictionCounts} linked={fic.entries.map((e) => e.day)} href="/fiction/" today={today} />
+    </div>
+  </section>
+
+  {picks.length > 0 && (
+    <a class="pick rise" style="--i: 2" id="pick" href={picks[0].href}>
+      <span class="caption" lang="en">Science</span>
+      <h2 class="entry-title"><span class="draw"><span class="d" id="pick-date">{picks[0].date}</span> <span class="t" id="pick-title">{picks[0].title}</span></span></h2>
+      <p id="pick-opening">{picks[0].opening}</p>
+    </a>
+  )}
+
+  <div class="tip" role="tooltip" aria-hidden="true"></div>
+  <script is:inline define:vars={{ picks, ranges }}>
+    // Every reader sees the same note for four hours, then another; without scripts the latest stays.
+    if (picks.length > 1) {
+      let x = Math.floor(Date.now() / (4 * 3600 * 1000)) | 0;
+      x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+      x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+      x ^= x >>> 16;
+      const pick = picks[(x >>> 0) % picks.length];
+      document.getElementById('pick').href = pick.href;
+      document.getElementById('pick-date').textContent = pick.date;
+      document.getElementById('pick-title').textContent = pick.title;
+      document.getElementById('pick-opening').textContent = pick.opening;
+    }
+
+    // Today's figures follow the reader's clock, with the day turning at 04:00 Beijing time.
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date(Date.now() - 4 * 3600 * 1000));
+    for (const figure of document.querySelectorAll('.today .n')) {
+      const recent = JSON.parse(figure.dataset.recent);
+      figure.textContent = (recent[today] ?? 0).toLocaleString('en-US');
+    }
+
+    // One small button steps through the spans; the block grows or shrinks to the new height.
+    const activity = document.querySelector('.activity');
+    const toggle = activity.querySelector('.range-toggle');
+    const order = Object.keys(ranges);
+    toggle.addEventListener('click', () => {
+      const next = order[(order.indexOf(activity.dataset.range) + 1) % order.length];
+      const from = activity.offsetHeight;
+      activity.dataset.range = next;
+      const to = activity.offsetHeight;
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        activity.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: 420, easing: 'cubic-bezier(.2,.7,.2,1)' });
+        toggle.classList.add('turning');
+        setTimeout(() => { toggle.firstElementChild.textContent = ranges[next]; toggle.classList.remove('turning'); }, 180);
+      } else toggle.firstElementChild.textContent = ranges[next];
+    });
+
+    // Hovering a day names it; a tap on a day without an entry does the same.
+    const tip = document.querySelector('.tip');
+    const show = (cell) => {
+      tip.textContent = cell.dataset.tip;
+      tip.classList.add('shown');
+      const box = cell.getBoundingClientRect();
+      const width = tip.offsetWidth;
+      const left = Math.min(Math.max(8, box.left + box.width / 2 - width / 2), innerWidth - width - 8);
+      tip.style.left = left + 'px';
+      tip.style.top = Math.max(8, box.top - tip.offsetHeight - 8) + 'px';
+    };
+    const hide = () => tip.classList.remove('shown');
+    activity.addEventListener('pointerover', (event) => { const cell = event.target.closest('.c'); if (cell && event.pointerType === 'mouse') show(cell); });
+    activity.addEventListener('pointerout', (event) => { if (event.target.closest('.c')) hide(); });
+    activity.addEventListener('click', (event) => { const cell = event.target.closest('span.c'); if (cell) { show(cell); setTimeout(hide, 1600); } });
+    activity.addEventListener('focusin', (event) => { const cell = event.target.closest('.c'); if (cell) show(cell); });
+    activity.addEventListener('focusout', hide);
+    addEventListener('scroll', hide, { passive: true });
+  </script>
+</Base>

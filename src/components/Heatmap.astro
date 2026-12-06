@@ -1,0 +1,72 @@
+---
+import { addDays, longDate, monthName, shadeScale, weekday } from '../lib/writing.js';
+
+interface Props {
+  label: string;
+  tone: 'science' | 'fiction';
+  /** Characters written on each writing day. */
+  counts: Record<string, number>;
+  /** Days with an entry in the list; their cells link to that day. */
+  linked: string[];
+  href: string;
+  today: string;
+}
+const { label, tone, counts, linked, href, today } = Astro.props;
+
+// Six months and a year as on GitHub: a column per week from Monday, a row per weekday.
+// The month is a calendar: a row per week. Each span is drawn once and CSS shows the chosen one.
+const spans = [
+  { key: 'month', weeks: 5 },
+  { key: 'half', weeks: 26 },
+  { key: 'year', weeks: 53 },
+];
+const lastMonday = addDays(today, -weekday(today));
+const yearStart = addDays(lastMonday, -52 * 7);
+// One scale for all spans, from the past year, so a day keeps its shade when the span changes.
+const shade = shadeScale(Object.entries(counts).filter(([day]) => day >= yearStart && day <= today).map(([, n]) => n));
+const listed = new Set(linked);
+// The page may be read days after it was built, so the browser picks today's figure from the last week.
+const recent = JSON.stringify(Object.fromEntries(Array.from({ length: 8 }, (_, i) => addDays(today, -i)).map((day) => [day, counts[day] ?? 0])));
+const tip = (day: string, n: number) => `${longDate(day)} · ${n === 0 ? 'nothing written' : `${n.toLocaleString('en-US')} ${n === 1 ? 'character' : 'characters'}`}`;
+
+const grids = spans.map((span) => {
+  const start = addDays(lastMonday, -(span.weeks - 1) * 7);
+  const cells = [];
+  const months: { c: number; name: string }[] = [];
+  for (let c = 0; c < span.weeks; c++) {
+    for (let r = 0; r < 7; r++) {
+      const day = addDays(start, c * 7 + r);
+      if (day > today) break;
+      if (day.endsWith('-01')) months.push({ c, name: monthName(day) });
+      const n = counts[day] ?? 0;
+      // The month reads as a calendar, a row per week, so it reveals day by day; longer spans column by column.
+      cells.push({ day, c: span.key === 'month' ? c * 7 + r : c, n, level: shade(n), link: listed.has(day) });
+    }
+  }
+  // Name the opening month too, unless the next one begins within two columns.
+  if (!months.length || months[0].c > 2) months.unshift({ c: 0, name: monthName(start) });
+  return { ...span, cells, months };
+});
+---
+<figure class:list={['heatmap', tone]}>
+  <span class="caption" lang="en">{label}</span>
+  <p class="today" lang="en"><span class="n" data-recent={recent}>{(counts[today] ?? 0).toLocaleString('en-US')}</span> <span class="caption">characters today</span></p>
+  {grids.map((grid) => (
+    <div class="hm" data-span={grid.key} style={`--weeks: ${grid.weeks}`} lang="en">
+      {grid.key === 'month' ? (
+        <div class="hm-days" aria-hidden="true">{['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => <span>{d}</span>)}</div>
+      ) : (
+        <div class="hm-months" aria-hidden="true">
+          {grid.months.map((m) => <span style={`grid-column: ${m.c + 1}`}>{m.name}</span>)}
+        </div>
+      )}
+      <div class="hm-cells" role="list" aria-label={`${label}, characters written each day`}>
+        {grid.cells.map((cell) => cell.link ? (
+          <a class:list={['c', cell.level && `l${cell.level}`]} role="listitem" href={`${href}#${cell.day}`} data-tip={tip(cell.day, cell.n)} aria-label={tip(cell.day, cell.n)} style={`--c: ${cell.c}`}></a>
+        ) : (
+          <span class:list={['c', cell.level && `l${cell.level}`]} role="listitem" data-tip={tip(cell.day, cell.n)} aria-label={tip(cell.day, cell.n)} style={`--c: ${cell.c}`}></span>
+        ))}
+      </div>
+    </div>
+  ))}
+</figure>

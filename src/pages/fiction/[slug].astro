@@ -1,0 +1,31 @@
+---
+import { getCollection } from 'astro:content';
+import Base from '../../layouts/Base.astro';
+import { displayTitle } from '../../lib/entries.js';
+import { shortDay } from '../../lib/writing.js';
+
+// A sealed piece has no page: its text never leaves 白.
+export async function getStaticPaths() {
+  const pieces = await getCollection('fiction');
+  return pieces.filter((piece) => !piece.data.sealed).map((piece) => ({ params: { slug: piece.id }, props: { piece } }));
+}
+const { piece } = Astro.props;
+const { date, title = '', continued = [], prompt } = piece.data;
+// Written in 白 as plain text: line breaks and blank lines are kept exactly as typed.
+const text = (piece.body ?? '').replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
+---
+<Base title={displayTitle(date, title)} section="fiction">
+  <article class="post">
+    <header class="rise" style="--i: 0">
+      <span class="caption" lang="en">{date.slice(0, 4)}{continued.length > 0 && ` · 续 ${continued.map(shortDay).join(', ')}`}</span>
+      <h1><span class="d">{shortDay(date)}</span> <span class="t">{title}</span></h1>
+    </header>
+    <div class="text rise" style="--i: 1">{text}</div>
+    {prompt && (
+      <aside class="prompt rise" style="--i: 2">
+        <span class="caption" lang="en">Prompt</span>
+        <p>{prompt}</p>
+      </aside>
+    )}
+  </article>
+</Base>

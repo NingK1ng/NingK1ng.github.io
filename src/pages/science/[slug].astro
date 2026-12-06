@@ -1,0 +1,25 @@
+---
+import { render } from 'astro:content';
+import 'katex/dist/katex.min.css';
+import Base from '../../layouts/Base.astro';
+import { science, displayTitle } from '../../lib/entries.js';
+import { dayOf, shortDay } from '../../lib/writing.js';
+
+export async function getStaticPaths() {
+  const { posts, continuedBy } = await science();
+  return posts.map((post) => ({ params: { slug: post.id }, props: { post, continued: continuedBy[post.id] } }));
+}
+const { post, continued } = Astro.props;
+const { Content } = await render(post);
+const day = dayOf(post.id);
+const title = post.data.title ?? '';
+---
+<Base title={displayTitle(day, title)} section="science">
+  <article class="post">
+    <header class="rise" style="--i: 0">
+      <span class="caption" lang="en">{day.slice(0, 4)}{continued.length > 0 && ` · 续 ${continued.map(shortDay).join(', ')}`}</span>
+      <h1><span class="d">{shortDay(day)}</span> <span class="t">{title}</span></h1>
+    </header>
+    <div class="prose rise" style="--i: 1"><Content /></div>
+  </article>
+</Base>

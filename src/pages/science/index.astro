@@ -1,0 +1,12 @@
+---
+import Base from '../../layouts/Base.astro';
+import EntryList from '../../components/EntryList.astro';
+import { science } from '../../lib/entries.js';
+
+const { entries } = await science();
+---
+<Base title="Science" section="science">
+  <h1 class="visually-hidden">Science</h1>
+  <a class="write-link" href="/write/" lang="en">Write</a>
+  <EntryList entries={entries} />
+</Base>

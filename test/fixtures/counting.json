@@ -1,0 +1,18 @@
+{
+  "count": [
+    { "text": "", "n": 0 },
+    { "text": "测试一下 hello world, 中文。", "n": 8 },
+    { "text": "公式 $x^2$ 和 `code` 不算，```\nprint(1)\n``` 也不算", "n": 8 },
+    { "text": "[链接](https://example.com) 与 ![图](a.png) https://x.y", "n": 3 },
+    { "text": "don't stop-motion 2026", "n": 3 }
+  ],
+  "inserted": [
+    { "before": "", "after": "林中有雪。", "n": 4 },
+    { "before": "林中有雪。", "after": "林中有雪。夜里很静。", "n": 4 },
+    { "before": "林中有雪。夜里很静。", "after": "林中有雪。", "n": 0 },
+    { "before": "林中有雪。", "after": "林中无雪。", "n": 1 },
+    { "before": "第一段。\n\n第二段。", "after": "开头。第一段。\n\n第二段。补充。", "n": 4 },
+    { "before": "a b c", "after": "c b a", "n": 2 },
+    { "before": "旧文旧文旧文", "after": "新文旧文旧文旧文新文", "n": 4 }
+  ]
+}
