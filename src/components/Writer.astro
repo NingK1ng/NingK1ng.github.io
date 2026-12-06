@@ -1,5 +1,6 @@
 ---
 import 'katex/dist/katex.min.css';
+import '../styles/paper-editor.css';
 import Base from '../layouts/Base.astro';
 import { dayOf } from '../lib/writing.js';
 import { displayTitle } from '../lib/entries.js';
@@ -44,22 +45,24 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
           </select>
           <button type="button" id="pick-image" class="quiet">Image</button>
           <input type="file" id="image-file" accept="image/*" multiple hidden />
-          <button type="button" id="toggle-preview" class="quiet narrow">Preview</button>
           <span id="status" class="caption" role="status"></span>
           <a id="view" class="caption view" href={`/${section}/`}>View</a>
           <button type="button" id="submit">Submit <span class="key">⌘↵</span></button>
         </div>
       </div>
-      <input id="title" class="title" type="text" placeholder="Title (optional)" autocomplete="off" spellcheck="false" />
-      <div class="panes">
-        <textarea id="editor" spellcheck="false" placeholder="Markdown. Images can be pasted or dropped in; text has to be typed."></textarea>
-        <article class="post preview" aria-label="Preview">
-          <header>
-            <span class="caption" id="preview-year"></span>
-            <h1><span class="d" id="preview-date"></span> <span class="t" id="preview-title"></span></h1>
-          </header>
-          <div class="prose" id="preview"></div>
-        </article>
+      <div class="paper-area">
+        <nav class="paper-navigation caption" aria-label="Pages" hidden>
+          <button class="page-back" type="button" aria-label="Previous pages">←</button>
+          <span class="page-count" aria-live="polite"></span>
+          <button class="page-forward" type="button" aria-label="Next pages">→</button>
+        </nav>
+        <div class="paper-viewport">
+          <div class="paper-track">
+            <div class="paper-frames" aria-hidden="true"><div></div></div>
+            <input id="title" class="title" type="text" placeholder="Title (optional)" aria-label="Title" autocomplete="off" spellcheck="false" />
+            <div id="editor"></div>
+          </div>
+        </div>
       </div>
       <button type="button" id="forget" class="caption forget" lang="en">Forget this browser</button>
     </div>
@@ -93,7 +96,6 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
   #open:hover { color: var(--ink); }
   .quiet { font: 12px/1 var(--sans); letter-spacing: .04em; color: var(--soft); transition: color .2s; }
   .quiet:hover { color: var(--ink); }
-  .narrow { display: none; }
   #status { color: var(--faint); min-width: 0; }
   #status.flash { animation: fade-in .4s ease both; }
   #status[data-kind="refused"] { color: var(--seal); }
@@ -104,28 +106,10 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
   @keyframes busy { 0%, 100% { transform: scaleX(.2); opacity: .4; } 50% { transform: scaleX(1); opacity: 1; } }
   @keyframes fade-in { from { opacity: 0; } }
 
-  .title { width: 100%; border: 0; outline: none; padding: 6px 0 14px; margin-bottom: 20px; border-bottom: 1px solid var(--line); font: 26px/1.45 var(--serif); color: var(--ink); background: none; transition: border-color .3s; }
-  .title:focus { border-bottom-color: var(--faint); }
-  .title::placeholder, #editor::placeholder { color: var(--faint); }
-  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
-  #editor {
-    width: 100%; min-height: 62vh; resize: none; border: 0; outline: none; padding: 0; background: none;
-    font: 16px/1.9 var(--mono); color: var(--ink); caret-color: var(--seal); field-sizing: content;
-  }
-  #editor.nudge { animation: nudge .38s var(--ease); }
-  @keyframes nudge { 20% { transform: translateX(-5px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
-  .preview { min-height: 62vh; max-width: none; padding-left: 48px; margin-left: -48px; border-left: 1px solid var(--line); }
-  .preview header { margin-bottom: 32px; }
-  .preview h1 { font-size: 24px; }
-  .forget { margin-top: 48px; color: var(--faint); }
+  .forget { display: block; margin: 26px auto 0; color: var(--soft); }
   .forget:hover { color: var(--seal); }
 
   @media (max-width: 860px) {
-    .panes { grid-template-columns: 1fr; }
-    .preview { display: none; border-left: 0; padding-left: 0; margin-left: 0; }
-    .previewing .preview { display: block; }
-    .previewing #editor { display: none; }
-    .narrow { display: inline; }
     .bar { flex-wrap: wrap; }
     .actions { gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
     #submit .key { display: none; }

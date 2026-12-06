@@ -1,9 +1,10 @@
 ---
 import Base from '../layouts/Base.astro';
 import Heatmap from '../components/Heatmap.astro';
+import UpdateLog from '../components/UpdateLog.astro';
 import fictionActivity from '../../data/fiction-activity.json';
 import { science, fiction } from '../lib/entries.js';
-import { dayOf, opening, shortDay, writingDay } from '../lib/writing.js';
+import { writingDay } from '../lib/writing.js';
 
 const today = writingDay(Date.now());
 const sci = await science();
@@ -14,12 +15,6 @@ for (const [day, count] of Object.entries(fic.webCounts)) {
   fictionCounts[day] = (fictionCounts[day] ?? 0) + count;
 }
 
-const picks = sci.posts.toReversed().map((post) => ({
-  href: `/science/${post.id}/`,
-  date: shortDay(dayOf(post.id)),
-  title: post.data.title ?? '',
-  opening: opening(post.body ?? ''),
-}));
 const ranges = { month: '1 month', half: '6 months', year: '1 year' };
 ---
 <Base>
@@ -31,29 +26,10 @@ const ranges = { month: '1 month', half: '6 months', year: '1 year' };
     </div>
   </section>
 
-  {picks.length > 0 && (
-    <a class="pick rise" style="--i: 2" id="pick" href={picks[0].href}>
-      <span class="caption" lang="en">Science</span>
-      <h2 class="entry-title"><span class="draw"><span class="d" id="pick-date">{picks[0].date}</span> <span class="t" id="pick-title">{picks[0].title}</span></span></h2>
-      <p id="pick-opening">{picks[0].opening}</p>
-    </a>
-  )}
+  <UpdateLog scienceCounts={sci.counts} fictionCounts={fictionCounts} />
 
   <div class="tip" role="tooltip" aria-hidden="true"></div>
-  <script is:inline define:vars={{ picks, ranges }}>
-    // Every reader sees the same note for four hours, then another; without scripts the latest stays.
-    if (picks.length > 1) {
-      let x = Math.floor(Date.now() / (4 * 3600 * 1000)) | 0;
-      x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
-      x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
-      x ^= x >>> 16;
-      const pick = picks[(x >>> 0) % picks.length];
-      document.getElementById('pick').href = pick.href;
-      document.getElementById('pick-date').textContent = pick.date;
-      document.getElementById('pick-title').textContent = pick.title;
-      document.getElementById('pick-opening').textContent = pick.opening;
-    }
-
+  <script is:inline define:vars={{ ranges }}>
     // Today's figures follow the reader's clock, with the day turning at 04:00 Beijing time.
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date(Date.now() - 4 * 3600 * 1000));
     for (const figure of document.querySelectorAll('.today .n')) {

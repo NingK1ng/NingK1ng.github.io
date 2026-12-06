@@ -104,11 +104,6 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 }
 .tip.shown { opacity: 1; transform: none; }
 
-/* A note from Science, a different one every four hours */
-.pick { display: block; border-top: 1px solid var(--line); padding-top: 32px; }
-.pick h2 { margin: 10px 0 8px; font-size: 20px; line-height: 1.5; font-weight: normal; }
-.pick p { margin: 0; max-width: var(--measure); color: var(--soft); }
-
 /* Titles: the date leads in a lighter tone; an untitled piece is its date. */
 .d { color: var(--soft); font-variant-numeric: tabular-nums; }
 .t:empty { display: none; }

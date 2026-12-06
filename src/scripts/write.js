@@ -1,12 +1,4 @@
-// The write page: Markdown on the left, the page as it will look on the right, one key to submit.
-// Text can only be typed here: pasting or dropping text from elsewhere is refused, images are welcome.
-import { unified } from 'unified';
-import remarkParse from 'remark-parse';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-import remarkRehype from 'remark-rehype';
-import rehypeKatex from 'rehype-katex';
-import rehypeStringify from 'rehype-stringify';
+// The paginated editor saves one Markdown draft. Text is typed here; images can be pasted or dropped.
 import { createRepo, freeFolder, GitHubError, withFrontMatter, splitFrontMatter, REPO } from '../lib/github.js';
 import { countWritten, inserted, shortDay, writingDay } from '../lib/writing.js';
 import { redeem } from '../lib/device.js';
@@ -20,12 +12,9 @@ const label = fiction ? 'Fiction' : 'Science';
 const DRAFT = fiction ? 'write:fiction:draft' : 'write:draft';
 const directory = `content/${section}`;
 const RAW = `https://raw.githubusercontent.com/${REPO}/main/${directory}`;
-const editor = $('editor');
 const title = $('title');
-const preview = $('preview');
 const status = $('status');
-
-const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkRehype).use(rehypeKatex).use(rehypeStringify);
+let editor;
 
 // ---- Images: kept in IndexedDB until submitted, shown from memory meanwhile ----
 const store = new Promise((resolve, reject) => {
@@ -68,9 +57,6 @@ function where() {
   const first = firstDay();
   $('day').textContent = shortDay(first);
   $('continuing').textContent = draft.target && today > first ? ` · 续 ${shortDay(today)}` : '';
-  $('preview-year').textContent = first.slice(0, 4);
-  $('preview-date').textContent = shortDay(first);
-  $('preview-title').textContent = title.value.trim();
   const open = $('open');
   if (draft.target && ![...open.options].some((option) => option.value === draft.target)) {
     // A note submitted after this page was built is not in the list yet.
@@ -86,60 +72,48 @@ function count() {
   $('count').textContent = `${total.toLocaleString('en-US')} ${total === 1 ? 'character' : 'characters'}` + (draft.target ? ` · +${today.toLocaleString('en-US')} today` : '');
 }
 
-let renderTimer = 0;
-function render() {
-  clearTimeout(renderTimer);
-  renderTimer = setTimeout(() => {
-    count();
-    try { preview.innerHTML = String(markdown.processSync(editor.value)); } catch { return; }
-    for (const img of preview.querySelectorAll('img')) {
-      const src = img.getAttribute('src') ?? '';
-      if (/^[a-z]+:|^\//i.test(src)) continue;
-      const name = src.replace(/^\.\//, '');
-      img.src = images.get(name)?.url ?? (draft.target ? `${RAW}/${draft.target}/${name}` : '');
-    }
-  }, 90);
+let countTimer = 0;
+function imageURL(src) {
+  if (!src || /^(?:[a-z]+:|\/)/i.test(src)) return src;
+  const name = src.replace(/^\.\//, '');
+  return images.get(name)?.url ?? (draft.target ? `${RAW}/${draft.target}/${name}` : src);
 }
 
 function changed() {
   draft.dirty = true;
   saveDraft();
   where();
-  render();
+  clearTimeout(countTimer);
+  countTimer = setTimeout(count, 90);
   page.classList.remove('submitted');
   say('Draft saved', 'quiet');
 }
 
 // ---- Typing only: refuse text from elsewhere, accept images ----
-let copied = null;   // the last text copied or cut here; pasting it back only moves your own words
-let dragging = false;
-const remember = (field) => () => { copied = field.value.slice(field.selectionStart, field.selectionEnd); };
-for (const field of [editor, title]) { field.addEventListener('copy', remember(field)); field.addEventListener('cut', remember(field)); }
-editor.addEventListener('dragstart', () => { dragging = true; });
-editor.addEventListener('dragend', () => { dragging = false; });
-
-function refuse() {
-  say('Text has to be typed here', 'refused');
-  editor.classList.remove('nudge');
-  void editor.offsetWidth;
-  editor.classList.add('nudge');
-}
-
-function insert(text) {
-  editor.focus();
-  if (!document.execCommand('insertText', false, text)) editor.setRangeText(text, editor.selectionStart, editor.selectionEnd, 'end');
-  changed();
-}
+let copiedTitle = null;
+const rememberTitle = () => { copiedTitle = title.value.slice(title.selectionStart, title.selectionEnd); };
+title.addEventListener('copy', rememberTitle);
+title.addEventListener('cut', rememberTitle);
+const refuse = () => say('Text has to be typed here', 'refused');
 
 async function addImages(files) {
-  for (const file of files) {
-    const { blob, ext } = await shrink(file);
-    const name = `img-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}.${ext}`;
-    images.set(name, { blob, url: URL.createObjectURL(blob) });
-    await tx('readwrite', (s) => s.put(blob, name));
-    draft.pending.push(name);
-    const before = editor.value.slice(0, editor.selectionStart);
-    insert(`${before && !before.endsWith('\n') ? '\n' : ''}![](./${name})\n`);
+  const openDraft = draft;
+  try {
+    for (const file of files) {
+      const { blob, ext } = await shrink(file);
+      if (draft !== openDraft) return;
+      const name = `img-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}.${ext}`;
+      await tx('readwrite', (s) => s.put(blob, name));
+      if (draft !== openDraft) {
+        await tx('readwrite', (s) => s.delete(name));
+        return;
+      }
+      images.set(name, { blob, url: URL.createObjectURL(blob) });
+      draft.pending.push(name);
+      editor.insertImage(`./${name}`);
+    }
+  } catch {
+    say('Could not insert the image', 'refused');
   }
 }
 
@@ -151,30 +125,18 @@ async function shrink(file) {
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
   canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
   const png = file.type === 'image/png' || file.type === 'image/gif';
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, png ? 'image/png' : 'image/jpeg', 0.86));
+  if (!blob) throw new Error('Image encoding failed');
   return { blob, ext: png ? 'png' : 'jpg' };
 }
 
 const imagesIn = (list) => [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
-editor.addEventListener('paste', (event) => {
-  const files = imagesIn(event.clipboardData?.files);
-  if (files.length) { event.preventDefault(); addImages(files); return; }
-  const text = event.clipboardData?.getData('text/plain') ?? '';
-  if (text && text === copied) return;
-  event.preventDefault();
-  if (text) refuse();
-});
-editor.addEventListener('drop', (event) => {
-  const files = imagesIn(event.dataTransfer?.files);
-  if (files.length) { event.preventDefault(); addImages(files); return; }
-  if (!dragging) { event.preventDefault(); refuse(); }
-});
 title.addEventListener('paste', (event) => {
   const text = event.clipboardData?.getData('text/plain') ?? '';
-  if (text !== copied) { event.preventDefault(); refuse(); }
+  if (text !== copiedTitle) { event.preventDefault(); refuse(); }
 });
-editor.addEventListener('input', changed);
 title.addEventListener('input', changed);
 $('pick-image').addEventListener('click', () => $('image-file').click());
 $('image-file').addEventListener('change', (event) => { addImages(imagesIn(event.target.files)); event.target.value = ''; });
@@ -205,10 +167,10 @@ async function open(target) {
     draft = { ...fresh(), title: fields.title ?? '', body, target, base: await baseline(target).catch(() => body) };
   }
   title.value = draft.title;
-  editor.value = draft.body;
+  editor.load(draft.body);
   saveDraft();
   where();
-  render();
+  count();
   say(target ? 'Opened' : 'New note', 'quiet');
   editor.focus();
 }
@@ -225,11 +187,14 @@ async function submit() {
   if (!editor.value.trim()) { say('Nothing to submit', 'refused'); return; }
   const button = $('submit');
   button.disabled = true;
+  $('open').disabled = true;
   page.classList.add('sending');
   say('Submitting…');
   saveDraft();
   const today = writingDay(Date.now());
-  const referenced = draft.pending.filter((name) => editor.value.includes(`./${name}`) && images.has(name));
+  const body = editor.value;
+  const headline = title.value.trim();
+  const referenced = draft.pending.filter((name) => body.includes(`./${name}`) && images.has(name));
   let folder = draft.target;
   try {
     const client = repo();
@@ -246,8 +211,8 @@ async function submit() {
         } else if (fiction) {
           fields = { date: today, source: 'web' };
         }
-        fields.title = title.value.trim();
-        const changes = [{ path, content: withFrontMatter(fields, editor.value.replace(/\s+$/, '') + '\n') }];
+        fields.title = headline;
+        const changes = [{ path, content: withFrontMatter(fields, body.replace(/\s+$/, '') + '\n') }];
         for (const name of referenced) changes.push({ path: `${directory}/${folder}/${name}`, content: new Uint8Array(await images.get(name).blob.arrayBuffer()) });
         return changes;
       },
@@ -255,11 +220,11 @@ async function submit() {
     for (const name of referenced) await tx('readwrite', (s) => s.delete(name));
     draft.pending = draft.pending.filter((name) => !referenced.includes(name));
     draft.target = folder;
-    draft.dirty = false;
+    draft.dirty = editor.value !== body || title.value.trim() !== headline;
     saveDraft();
     where();
     count();
-    say('Submitted', 'done');
+    say(draft.dirty ? 'Submitted · draft saved' : 'Submitted', 'done');
     $('view').href = `/${section}/${folder}/`;
     page.classList.add('submitted');
   } catch (error) {
@@ -267,6 +232,7 @@ async function submit() {
     say(reason ?? 'Could not reach GitHub', 'refused');
   } finally {
     button.disabled = false;
+    $('open').disabled = false;
     page.classList.remove('sending');
   }
 }
@@ -274,13 +240,11 @@ $('submit').addEventListener('click', submit);
 addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && page.dataset.state === 'ready') { event.preventDefault(); submit(); }
 });
-$('toggle-preview').addEventListener('click', () => page.classList.toggle('previewing'));
 
 // ---- Unlocking this browser: a device code from 白, or a token pasted once ----
 function unlocked(token) {
   localStorage.setItem(TOKEN, token);
   document.documentElement.classList.add('owner');
-  page.dataset.state = 'ready';
   start();
 }
 $('unlock').addEventListener('submit', async (event) => {
@@ -307,6 +271,7 @@ $('forget').addEventListener('click', () => {
 
 // ---- Start: restore the draft, then follow ?new or ?open from the + button and Continue links ----
 async function start() {
+  page.dataset.state = 'loading';
   try { draft = { ...fresh(), ...JSON.parse(localStorage.getItem(DRAFT) ?? '{}') }; } catch { draft = fresh(); }
   draft.pending ??= [];
   for (const name of draft.pending) {
@@ -315,7 +280,20 @@ async function start() {
     if (blob) images.set(name, { blob, url: URL.createObjectURL(blob) });
   }
   title.value = draft.title ?? '';
-  editor.value = draft.body ?? '';
+  try {
+    if (editor) editor.load(draft.body ?? '');
+    else {
+      const { createPaperEditor } = await import('./paper-editor.js');
+      editor = await createPaperEditor(document.querySelector('.paper-area'), {
+        initial: draft.body ?? '', onChange: changed, onFiles: addImages, imageURL, onRefused: refuse,
+      });
+    }
+  } catch {
+    $('gate-note').textContent = 'Could not start the editor. Refresh to retry.';
+    page.dataset.state = 'locked';
+    return;
+  }
+  page.dataset.state = 'ready';
   const params = new URLSearchParams(location.search);
   history.replaceState(null, '', location.pathname);
   const asked = params.has('open') ? params.get('open') : params.has('new') ? '' : undefined;
@@ -329,10 +307,12 @@ async function start() {
     saveDraft();
   }
   where();
-  render();
+  count();
   editor.focus();
 }
 
-page.dataset.state = localStorage.getItem(TOKEN) ? 'ready' : 'locked';
-if (page.dataset.state === 'ready') start();
-else $('code').focus();
+if (localStorage.getItem(TOKEN)) start();
+else {
+  page.dataset.state = 'locked';
+  $('code').focus();
+}

@@ -1,0 +1,125 @@
+---
+import { shortDay, writingDay } from '../lib/writing.js';
+
+interface Props {
+  scienceCounts: Record<string, number>;
+  fictionCounts: Record<string, number>;
+}
+const { scienceCounts, fictionCounts } = Astro.props;
+const channels = ['science', 'fiction'] as const;
+const counts = { science: scienceCounts, fiction: fictionCounts };
+const files = import.meta.glob<Partial<Record<(typeof channels)[number], string>>>(
+  '../../data/updates/*.json',
+  { eager: true, import: 'default' },
+);
+const notes = Object.fromEntries(Object.entries(files).map(([path, entry]) => [
+  path.slice(-15, -5), entry,
+]));
+const days = [...new Set([...Object.keys(scienceCounts), ...Object.keys(fictionCounts), ...Object.keys(notes)])]
+  .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && channels.some((channel) =>
+    counts[channel][day] > 0 || notes[day]?.[channel]?.trim()))
+  .sort().reverse();
+const year = writingDay(Date.now()).slice(0, 4);
+const dateLabel = (day: string) => day.startsWith(year) ? shortDay(day) : day.replaceAll('-', '.');
+---
+
+<section class="updates rise" id="updates" aria-labelledby="updates-title" style="--i: 2">
+  <h2 id="updates-title">Updates</h2>
+  <form id="update-editor" class="update-editor" aria-label="Edit today's updates">
+    <div class="update-form-date caption">Today <time id="update-date"></time></div>
+    {channels.map((channel) => (
+      <label class={channel}>
+        <span class="caption">{channel === 'science' ? 'Science' : 'Fiction'}</span>
+        <input name={channel} type="text" placeholder="今天更新了什么？" autocomplete="off" />
+      </label>
+    ))}
+    <div class="update-actions">
+      <span class="caption" id="update-status" role="status"></span>
+      <button type="submit" disabled>Save</button>
+    </div>
+  </form>
+  <ol id="update-days">
+    {days.map((day) => (
+      <li data-day={day}>
+        <time class="caption" datetime={day}>{dateLabel(day)}</time>
+        <div class="update-day">
+          {channels.map((channel) => (
+            <div class:list={['update-line', channel]}>
+              <span class="update-stat caption">
+                <strong>{channel === 'science' ? 'Science' : 'Fiction'}</strong>
+                <span data-count={counts[channel][day] ?? 0}>+{(counts[channel][day] ?? 0).toLocaleString('en-US')} 字</span>
+              </span>
+              <p data-summary={channel} hidden={!notes[day]?.[channel]}>{notes[day]?.[channel] ?? ''}</p>
+            </div>
+          ))}
+        </div>
+      </li>
+    ))}
+  </ol>
+  <template id="update-day-template">
+    <li>
+      <time class="caption"></time>
+      <div class="update-day">
+        {channels.map((channel) => (
+          <div class:list={['update-line', channel]}>
+            <span class="update-stat caption">
+              <strong>{channel === 'science' ? 'Science' : 'Fiction'}</strong>
+              <span data-count="0">+0 字</span>
+            </span>
+            <p data-summary={channel} hidden></p>
+          </div>
+        ))}
+      </div>
+    </li>
+  </template>
+</section>
+
+<style>
+  .updates { border-top: 1px solid var(--line); padding-top: 24px; }
+  h2 { margin: 0 0 22px; font-size: 22px; font-weight: 400; }
+  .science { --channel: var(--science-4); }
+  .fiction { --channel: var(--fiction-4); }
+  .update-editor { display: none; max-width: var(--measure); margin-bottom: 26px; }
+  :global(.owner) .update-editor { display: grid; gap: 8px; }
+  .update-form-date time { margin-left: 6px; }
+  label { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: baseline; }
+  label span, .update-stat strong { color: var(--channel); font-weight: 500; }
+  label input {
+    width: 100%; background: transparent; color: var(--ink); border: 0;
+    border-bottom: 1px solid var(--line); padding: 5px 0; font: inherit;
+  }
+  label input::placeholder { color: var(--soft); }
+  label input:focus { outline: none; border-color: var(--soft); }
+  .update-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .update-actions button {
+    color: var(--ink); font: 12px/1.5 var(--sans);
+    text-decoration: underline; text-underline-offset: 4px;
+  }
+  .update-actions button:disabled { color: var(--faint); cursor: default; }
+  #update-status[data-error] { color: var(--seal); }
+  ol { list-style: none; margin: 0; padding: 0; max-width: var(--measure); }
+  li { display: grid; grid-template-columns: 86px minmax(0, 1fr); }
+  li time { padding-top: 3px; }
+  .update-day {
+    display: grid; gap: 5px; position: relative;
+    padding: 0 0 21px 22px; border-left: 1px solid var(--line);
+  }
+  .update-day::before {
+    content: ""; position: absolute; inset: 10px auto auto -4px;
+    width: 7px; height: 1px; background: var(--soft);
+  }
+  .update-line { display: grid; grid-template-columns: 125px minmax(0, 1fr); align-items: baseline; gap: 10px; }
+  .update-stat { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .update-stat strong { min-width: 45px; }
+  .update-line p { font-size: 16px; overflow-wrap: anywhere; margin: 0; }
+  @media (max-width: 560px) {
+    li { grid-template-columns: minmax(0, 1fr); }
+    li time { padding: 0 0 4px; }
+    .update-day { padding-left: 14px; }
+    .update-line { display: block; }
+  }
+</style>
+
+<script>
+  import '../scripts/updates.js';
+</script>
