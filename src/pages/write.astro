@@ -9,24 +9,33 @@ const notes = posts.toReversed().map((post) => ({ id: post.id, label: displayTit
 ---
 <Base title="Write" section="science" noindex wide>
   <div class="write" data-state="loading">
-    <form class="gate" id="token-form" lang="en">
-      <p class="caption">Writing goes straight into the site's repository on GitHub. Paste a fine-grained token with read and write access to Contents of NingK1ng.github.io. It stays in this browser.</p>
+    <form class="gate" id="unlock" lang="en">
+      <p class="caption">Enter the device code from 白 on the Mac: 连接手机 → 网页设备码. It is good for ten minutes.</p>
       <div class="gate-row">
-        <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" aria-label="GitHub token" />
-        <button type="submit">Save</button>
+        <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" aria-label="Device code" />
+        <button type="submit">Unlock</button>
       </div>
-      <p class="caption"><a class="draw" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a token</a> <span id="token-note"></span></p>
+      <p class="caption"><span id="gate-note"></span><button type="button" id="use-token" class="link">Paste a token instead</button></p>
+      <div class="token-row" hidden>
+        <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" aria-label="GitHub token" />
+        <button type="button" id="save-token">Save</button>
+      </div>
     </form>
 
     <div class="desk">
       <div class="bar" lang="en">
-        <span class="caption where">Science · <span id="day"></span><span id="continuing"></span></span>
+        <div class="where">
+          <span class="caption">Science · <span id="day"></span><span id="continuing"></span></span>
+          <span class="caption count" id="count"></span>
+        </div>
         <div class="actions">
           <select id="open" aria-label="Continue a note">
             <option value="">New note</option>
             {notes.map((note) => <option value={note.id}>{note.label}</option>)}
           </select>
-          <button type="button" id="toggle-preview" class="quiet">Preview</button>
+          <button type="button" id="pick-image" class="quiet">Image</button>
+          <input type="file" id="image-file" accept="image/*" multiple hidden />
+          <button type="button" id="toggle-preview" class="quiet narrow">Preview</button>
           <span id="status" class="caption" role="status"></span>
           <a id="view" class="caption view" href="/science/">View</a>
           <button type="button" id="submit">Submit <span class="key">⌘↵</span></button>
@@ -35,9 +44,15 @@ const notes = posts.toReversed().map((post) => ({ id: post.id, label: displayTit
       <input id="title" class="title" type="text" placeholder="Title (optional)" autocomplete="off" spellcheck="false" />
       <div class="panes">
         <textarea id="editor" spellcheck="false" placeholder="Markdown. Images can be pasted or dropped in; text has to be typed."></textarea>
-        <article id="preview" class="prose" aria-label="Preview"></article>
+        <article class="post preview" aria-label="Preview">
+          <header>
+            <span class="caption" id="preview-year"></span>
+            <h1><span class="d" id="preview-date"></span> <span class="t" id="preview-title"></span></h1>
+          </header>
+          <div class="prose" id="preview"></div>
+        </article>
       </div>
-      <button type="button" id="forget" class="caption forget" lang="en">Forget token</button>
+      <button type="button" id="forget" class="caption forget" lang="en">Forget this browser</button>
     </div>
   </div>
 </Base>
@@ -48,20 +63,28 @@ const notes = posts.toReversed().map((post) => ({ id: post.id, label: displayTit
   .write[data-state="locked"] .gate { display: block; max-width: 30rem; animation: rise .6s var(--ease) both; }
   .write[data-state="ready"] .desk { display: block; animation: rise .6s var(--ease) both; }
   .gate p { margin: 0 0 14px; }
-  .gate-row { display: flex; gap: 12px; margin-bottom: 12px; }
-  .gate input { flex: 1; font: 14px/1 var(--mono); padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; outline: none; transition: border-color .2s; }
+  .gate-row, .token-row { display: flex; gap: 12px; margin-bottom: 12px; }
+  .token-row[hidden] { display: none; }
+  .gate input { flex: 1; font: 15px/1 var(--mono); letter-spacing: .08em; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; outline: none; transition: border-color .2s; }
   .gate input:focus { border-color: var(--soft); }
-  .gate button, #submit { font: 13px/1 var(--sans); letter-spacing: .04em; padding: 10px 16px; border-radius: 6px; background: var(--ink); color: var(--paper); transition: opacity .2s, transform .2s var(--ease); }
-  .gate button:hover, #submit:hover { opacity: .86; }
+  #gate-note { color: var(--seal); margin-right: 12px; }
+  .link { font: inherit; color: var(--faint); background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat; }
+  .link:hover { color: var(--ink); }
+  .gate button[type="submit"], #save-token, #submit { font: 13px/1 var(--sans); letter-spacing: .04em; padding: 10px 16px; border-radius: 6px; background: var(--ink); color: var(--paper); transition: opacity .2s, transform .2s var(--ease); }
+  .gate button[type="submit"]:hover, #save-token:hover, #submit:hover { opacity: .86; }
   #submit:active { transform: scale(.97); }
-  #submit:disabled { opacity: .4; cursor: progress; }
+  #submit:disabled, .gate button:disabled { opacity: .4; cursor: progress; }
   #submit .key { margin-left: 6px; opacity: .55; }
 
   .bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; min-height: 36px; }
+  .where { display: flex; align-items: baseline; gap: 18px; }
+  .count { color: var(--faint); font-variant-numeric: tabular-nums; }
   .actions { display: flex; align-items: center; gap: 18px; }
   #open { font: 12px/1 var(--sans); letter-spacing: .03em; color: var(--soft); border: 0; background: none; padding: 4px 0; cursor: pointer; max-width: 14rem; }
   #open:hover { color: var(--ink); }
-  .quiet { font: 12px/1 var(--sans); letter-spacing: .04em; color: var(--soft); display: none; }
+  .quiet { font: 12px/1 var(--sans); letter-spacing: .04em; color: var(--soft); transition: color .2s; }
+  .quiet:hover { color: var(--ink); }
+  .narrow { display: none; }
   #status { color: var(--faint); min-width: 0; }
   #status.flash { animation: fade-in .4s ease both; }
   #status[data-kind="refused"] { color: var(--seal); }
@@ -82,17 +105,19 @@ const notes = posts.toReversed().map((post) => ({ id: post.id, label: displayTit
   }
   #editor.nudge { animation: nudge .38s var(--ease); }
   @keyframes nudge { 20% { transform: translateX(-5px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
-  #preview { min-height: 62vh; padding-left: 48px; margin-left: -48px; border-left: 1px solid var(--line); }
-  #preview:empty::before { content: "Preview"; font: 12px/1 var(--sans); letter-spacing: .06em; color: var(--faint); }
+  .preview { min-height: 62vh; max-width: none; padding-left: 48px; margin-left: -48px; border-left: 1px solid var(--line); }
+  .preview header { margin-bottom: 32px; }
+  .preview h1 { font-size: 24px; }
   .forget { margin-top: 48px; color: var(--faint); }
   .forget:hover { color: var(--seal); }
 
   @media (max-width: 860px) {
     .panes { grid-template-columns: 1fr; }
-    #preview { display: none; border-left: 0; padding-left: 0; margin-left: 0; }
-    .previewing #preview { display: block; }
+    .preview { display: none; border-left: 0; padding-left: 0; margin-left: 0; }
+    .previewing .preview { display: block; }
     .previewing #editor { display: none; }
-    .quiet { display: inline; }
+    .narrow { display: inline; }
+    .bar { flex-wrap: wrap; }
     .actions { gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
     #submit .key { display: none; }
   }

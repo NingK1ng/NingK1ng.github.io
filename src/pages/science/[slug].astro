@@ -17,6 +17,7 @@ const title = post.data.title ?? '';
 <Base title={displayTitle(day, title)} section="science">
   <article class="post">
     <header class="rise" style="--i: 0">
+      <a class="continue" href={`/write/?open=${post.id}`} lang="en">Continue</a>
       <span class="caption" lang="en">{day.slice(0, 4)}{continued.length > 0 && ` · 续 ${continued.map(shortDay).join(', ')}`}</span>
       <h1><span class="d">{shortDay(day)}</span> <span class="t">{title}</span></h1>
     </header>

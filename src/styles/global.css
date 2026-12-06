@@ -145,9 +145,19 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 }
 .sealed:hover::after, .sealed:focus::after { opacity: 1; transform: none; }
 
-.write-link { display: none; float: right; margin-top: -2px; font: 12px/1 var(--sans); letter-spacing: .06em; color: var(--faint); }
-.write-link:hover { color: var(--ink); }
-.owner .write-link { display: inline; }
+/* Only the owner's browser, which holds the write token, sees the writing controls. */
+.site nav .new { display: none; position: relative; width: 26px; height: 26px; margin: -3px -6px 0 -4px; border-radius: 50%; transition: background .2s ease; }
+.owner .site nav .new { display: inline-block; }
+.site nav .new span::before, .site nav .new span::after { content: ""; position: absolute; left: 50%; top: 50%; background: var(--soft); transition: background .2s ease, transform .35s var(--ease); }
+.site nav .new span::before { width: 12px; height: 1.5px; margin: -.75px 0 0 -6px; }
+.site nav .new span::after { width: 1.5px; height: 12px; margin: -6px 0 0 -.75px; }
+.site nav .new:hover { background: #F3F3F0; }
+.site nav .new:hover span::before, .site nav .new:hover span::after { background: var(--ink); }
+.site nav .new:hover span::before { transform: rotate(90deg); }
+.site nav .new:hover span::after { transform: rotate(90deg); }
+.continue { display: none; float: right; font: 12px/1.5 var(--sans); letter-spacing: .06em; color: var(--faint); transition: color .2s ease; }
+.continue:hover { color: var(--ink); }
+.owner .continue { display: inline; }
 
 /* ---- A piece ---- */
 .post { max-width: var(--measure); }

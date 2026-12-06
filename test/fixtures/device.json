@@ -1,0 +1,6 @@
+{
+  "comment": "Sealed by 白 on the Mac (Sources/DeviceCode.swift) with a fixed salt and nonce; the site must open it.",
+  "code": "k7q2-m9xd-4tpa",
+  "file": {"data":"WxGxSlsAfwPkf2wCxyaSHMWvvyhBpcY0Yu7Wz43OmbQT9z2H+RxV/4pgIYrShEw9W6MtGpio6WA3dii/AkMwe1KHX+/3vm2Wd7PO74y6","expires":1796600000000,"iv":"ZGVmZ2hpamtsbW5v","salt":"AAECAwQFBgcICQoLDA0ODw=="},
+  "token": "test-token-1"
+}

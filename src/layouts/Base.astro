@@ -34,6 +34,7 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
       <nav lang="en" aria-label="Columns">
         <a href="/science/" class:list={{ here: section === 'science' }} aria-current={section === 'science' ? 'page' : undefined}>Science{section === 'science' && <span class="dot" />}</a>
         <a href="/fiction/" class:list={{ here: section === 'fiction' }} aria-current={section === 'fiction' ? 'page' : undefined}>Fiction{section === 'fiction' && <span class="dot" />}</a>
+        <a href="/write/?new" class="new" aria-label="New note" title="New note"><span aria-hidden="true"></span></a>
       </nav>
     </header>
     <main>
