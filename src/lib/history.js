@@ -1,4 +1,4 @@
-// Every version of a Science note comes from git: each submit from the write page is a commit.
+// For notes written on the site, each submit creates a version in git.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 

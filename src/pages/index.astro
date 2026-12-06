@@ -9,7 +9,10 @@ const today = writingDay(Date.now());
 const sci = await science();
 const fic = await fiction();
 // 白 reports how much was written each day, published or not; only these totals leave the phone.
-const fictionCounts: Record<string, number> = fictionActivity;
+const fictionCounts: Record<string, number> = { ...fictionActivity };
+for (const [day, count] of Object.entries(fic.webCounts)) {
+  fictionCounts[day] = (fictionCounts[day] ?? 0) + count;
+}
 
 const picks = sci.posts.toReversed().map((post) => ({
   href: `/science/${post.id}/`,

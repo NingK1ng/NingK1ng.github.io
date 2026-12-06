@@ -7,15 +7,19 @@ import remarkMath from 'remark-math';
 import remarkRehype from 'remark-rehype';
 import rehypeKatex from 'rehype-katex';
 import rehypeStringify from 'rehype-stringify';
-import { createRepo, freeFolder, withFrontMatter, splitFrontMatter, REPO } from '../lib/github.js';
+import { createRepo, freeFolder, GitHubError, withFrontMatter, splitFrontMatter, REPO } from '../lib/github.js';
 import { countWritten, inserted, shortDay, writingDay } from '../lib/writing.js';
 import { redeem } from '../lib/device.js';
 
 const TOKEN = 'write:token';
-const DRAFT = 'write:draft';
-const RAW = `https://raw.githubusercontent.com/${REPO}/main/content/science`;
 const $ = (id) => document.getElementById(id);
 const page = document.querySelector('.write');
+const section = page.dataset.section;
+const fiction = section === 'fiction';
+const label = fiction ? 'Fiction' : 'Science';
+const DRAFT = fiction ? 'write:fiction:draft' : 'write:draft';
+const directory = `content/${section}`;
+const RAW = `https://raw.githubusercontent.com/${REPO}/main/${directory}`;
 const editor = $('editor');
 const title = $('title');
 const preview = $('preview');
@@ -180,7 +184,7 @@ const repo = () => createRepo({ token: localStorage.getItem(TOKEN) });
 
 /** The note as it stood when today began, from its history; empty if it was begun today. */
 async function baseline(target) {
-  const path = `content/science/${target}/index.md`;
+  const path = `${directory}/${target}/index.md`;
   const start = new Date(Date.parse(`${writingDay(Date.now())}T04:00:00+08:00`)).toISOString();
   const commits = await repo().call('GET', `commits?path=${encodeURIComponent(path)}&until=${start}&per_page=1`);
   if (!Array.isArray(commits) || commits.length === 0) return '';
@@ -192,10 +196,12 @@ async function open(target) {
   if (!target) {
     draft = fresh();
   } else {
+    if (!/^\d{4}-\d{2}-\d{2}(?:-\d+)?$/.test(target)) { say('Could not open it', 'refused'); where(); return; }
     say('Opening…');
     const text = await fetch(`${RAW}/${target}/index.md`, { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
     if (text === null) { say('Could not open it', 'refused'); where(); return; }
     const { fields, body } = splitFrontMatter(text);
+    if (fiction && (fields.source !== 'web' || fields.sealed)) { say('Open this piece in 白', 'refused'); where(); return; }
     draft = { ...fresh(), title: fields.title ?? '', body, target, base: await baseline(target).catch(() => body) };
   }
   title.value = draft.title;
@@ -215,7 +221,7 @@ $('open').addEventListener('change', (event) => {
 
 // ---- Submit ----
 async function submit() {
-  if (!localStorage.getItem(TOKEN)) return;
+  if (!localStorage.getItem(TOKEN) || $('submit').disabled) return;
   if (!editor.value.trim()) { say('Nothing to submit', 'refused'); return; }
   const button = $('submit');
   button.disabled = true;
@@ -228,11 +234,21 @@ async function submit() {
   try {
     const client = repo();
     await client.commit(
-      draft.target ? `Science ${shortDay(draft.target)}${today > draft.target.slice(0, 10) ? ` 续 ${shortDay(today)}` : ''}` : `Science ${shortDay(today)}`,
+      draft.target ? `${label} ${shortDay(draft.target.slice(0, 10))}${today > draft.target.slice(0, 10) ? ` 续 ${shortDay(today)}` : ''}` : `${label} ${shortDay(today)}`,
       async (head) => {
-        folder = draft.target ?? freeFolder(await client.list('content/science', head.commit), today);
-        const changes = [{ path: `content/science/${folder}/index.md`, content: withFrontMatter({ title: title.value.trim() }, editor.value.replace(/\s+$/, '') + '\n') }];
-        for (const name of referenced) changes.push({ path: `content/science/${folder}/${name}`, content: new Uint8Array(await images.get(name).blob.arrayBuffer()) });
+        folder = draft.target ?? freeFolder(await client.list(directory, head.commit), today);
+        const path = `${directory}/${folder}/index.md`;
+        let fields = {};
+        if (fiction && draft.target) {
+          const current = await client.read(path, head.commit);
+          fields = splitFrontMatter(current ?? '').fields;
+          if (fields.source !== 'web' || fields.sealed) throw new GitHubError(409, 'This piece cannot be edited online');
+        } else if (fiction) {
+          fields = { date: today, source: 'web' };
+        }
+        fields.title = title.value.trim();
+        const changes = [{ path, content: withFrontMatter(fields, editor.value.replace(/\s+$/, '') + '\n') }];
+        for (const name of referenced) changes.push({ path: `${directory}/${folder}/${name}`, content: new Uint8Array(await images.get(name).blob.arrayBuffer()) });
         return changes;
       },
     );
@@ -244,10 +260,10 @@ async function submit() {
     where();
     count();
     say('Submitted', 'done');
-    $('view').href = `/science/${folder}/`;
+    $('view').href = `/${section}/${folder}/`;
     page.classList.add('submitted');
   } catch (error) {
-    const reason = { 401: 'The token was refused', 403: 'The token cannot write here', 404: 'The token cannot see the repository', 422: 'The repository kept changing; try again' }[error.status];
+    const reason = { 401: 'The token was refused', 403: 'The token cannot write here', 404: 'The token cannot see the repository', 409: 'This piece cannot be edited online', 422: 'The repository kept changing; try again' }[error.status];
     say(reason ?? 'Could not reach GitHub', 'refused');
   } finally {
     button.disabled = false;

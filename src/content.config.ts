@@ -11,13 +11,14 @@ const science = defineCollection({
   schema: z.object({ title: z.string().optional() }),
 });
 
-// Written by 白 when a piece is submitted. A sealed piece carries only its title, dates and reason.
+// Pieces from 白 and the web writer. A sealed piece carries only its title, dates and reason.
 const fiction = defineCollection({
   loader: glob({ pattern: '*/index.md', base: './content/fiction', generateId: byFolder }),
   schema: z.object({
     id: z.string().optional(),
     title: z.string().optional(),
     date: day,
+    source: z.literal('web').optional(),
     continued: z.array(day).optional(),
     modified: z.number().optional(),
     sealed: z.string().optional(),

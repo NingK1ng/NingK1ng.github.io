@@ -29,11 +29,20 @@ export async function science() {
 export async function fiction() {
   const pieces = (await getCollection('fiction')).sort((a, b) => a.id.localeCompare(b.id));
   const entries = [];
+  const webCounts = {};
+  const continuedBy = {};
   for (const piece of pieces) {
-    const { date: first, continued = [], title = '', sealed } = piece.data;
+    const { date: first, title = '', sealed, source } = piece.data;
+    let continued = piece.data.continued ?? [];
+    if (source === 'web' && !sealed) {
+      const days = writtenByDay(versions(piece.filePath ?? `content/fiction/${piece.id}/index.md`), first);
+      continued = [...days.keys()].filter((day) => day > first);
+      for (const [day, n] of days) webCounts[day] = (webCounts[day] ?? 0) + n;
+    }
+    continuedBy[piece.id] = continued;
     const base = sealed ? { reason: sealed } : { href: `/fiction/${piece.id}/` };
     entries.push({ key: piece.id, day: first, first, title, ...base });
     for (const day of continued) entries.push({ key: `${piece.id}+${day}`, day, first, title, continued: true, ...base });
   }
-  return { pieces, entries };
+  return { pieces, entries, webCounts, continuedBy };
 }
