@@ -30,7 +30,7 @@ const dateLabel = (day: string) => day.startsWith(year) ? shortDay(day) : day.re
     {channels.map((channel) => (
       <label class={channel}>
         <span class="caption">{channel === 'science' ? 'Science' : 'Fiction'}</span>
-        <input name={channel} type="text" placeholder="今天更新了什么？" autocomplete="off" />
+        <input name={channel} type="text" autocomplete="off" />
       </label>
     ))}
     <div class="update-actions">
@@ -88,7 +88,6 @@ const dateLabel = (day: string) => day.startsWith(year) ? shortDay(day) : day.re
     width: 100%; background: transparent; color: var(--ink); border: 0;
     border-bottom: 1px solid var(--line); padding: 5px 0; font: inherit;
   }
-  label input::placeholder { color: var(--soft); }
   label input:focus { outline: none; border-color: var(--soft); }
   .update-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .update-actions button {
