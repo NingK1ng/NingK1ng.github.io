@@ -1,3 +1,8 @@
+/* Times New Roman for Latin letters, figures and Latin punctuation only; Chinese quotes, dashes and ellipses stay with the Chinese face. */
+@font-face { font-family: "TNR Latin"; font-style: normal; font-weight: 400; src: local("Times New Roman"), local("TimesNewRomanPSMT"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2013, U+2022, U+2212; }
+@font-face { font-family: "TNR Latin"; font-style: italic; font-weight: 400; src: local("Times New Roman Italic"), local("TimesNewRomanPS-ItalicMT"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2013, U+2022, U+2212; }
+@font-face { font-family: "TNR Latin"; font-style: normal; font-weight: 700; src: local("Times New Roman Bold"), local("TimesNewRomanPS-BoldMT"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2013, U+2022, U+2212; }
+
 /* White paper, ink, and one vermilion seal for where you are, as in 白. */
 :root {
   --paper: #FFFFFF;
@@ -10,8 +15,12 @@
   /* Each step mixes the full colour into white by a quarter. */
   --science-1: #C7D3E2; --science-2: #8FA7C6; --science-3: #577AA9; --science-4: #1F4E8C;
   --fiction-1: #EBCFCB; --fiction-2: #D8A097; --fiction-3: #C47062; --fiction-4: #B0412E;
-  --serif: "Iowan Old Style", "Palatino", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", serif;
-  --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  /* One Chinese face everywhere; Baskerville for the site's English; Times New Roman inside the writing and its formulas. */
+  --cjk: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC";
+  --latin: "Baskerville";
+  --serif: var(--latin), var(--cjk), serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", var(--cjk), sans-serif;
+  --text: "TNR Latin", var(--cjk), "Times New Roman", Times, "Liberation Serif", serif;
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --wide: 60rem;
   --measure: 44rem;
@@ -33,12 +42,12 @@ main { padding-bottom: 120px; }
 
 /* Ink settling on paper: a short drift and a fade, never a bounce. */
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
-.rise { animation: rise .7s var(--ease) both; animation-delay: calc(min(var(--i, 0), 14) * 55ms); }
+.rise { animation: rise .875s var(--ease) both; animation-delay: calc(min(var(--i, 0), 14) * 69ms); }
 
 /* Between pages the header stays put and the seal mark slides to the new section. */
 @view-transition { navigation: auto; }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
-::view-transition-group(nav-dot) { animation-duration: .45s; animation-timing-function: var(--ease); }
+::view-transition-group(nav-dot) { animation-duration: .562s; animation-timing-function: var(--ease); }
 
 /* ---- Header: the name, which keeps its line to itself, and the two columns ---- */
 .site { display: flex; align-items: baseline; justify-content: space-between; padding-top: 56px; padding-bottom: 80px; view-transition-name: site-header; }
@@ -47,27 +56,27 @@ main { padding-bottom: 120px; }
 .motto {
   font-size: 15px; color: var(--soft); white-space: nowrap;
   clip-path: inset(0 100% 0 0); opacity: 0; transform: translateX(-6px);
-  transition: clip-path .7s var(--ease), opacity .45s ease, transform .7s var(--ease);
+  transition: clip-path .875s var(--ease), opacity .562s ease, transform .875s var(--ease);
   pointer-events: none;
 }
 .brand:hover .motto, .brand:focus-within .motto, .brand.open .motto { clip-path: inset(0 -2px 0 0); opacity: 1; transform: none; pointer-events: auto; }
 .site nav { display: flex; gap: 28px; font-size: 17px; }
-.site nav a { position: relative; color: var(--faint); transition: color .25s ease; }
+.site nav a { position: relative; color: var(--faint); transition: color .312s ease; }
 .site nav a:hover, .site nav a.here { color: var(--ink); }
 .site nav .dot { position: absolute; left: 50%; bottom: -8px; width: 14px; height: 1.5px; margin-left: -7px; background: var(--seal); view-transition-name: nav-dot; }
 
 /* Links in text: a hairline that draws itself in on hover. */
-.draw { background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; transition: background-size .35s var(--ease); padding-bottom: 1px; }
+.draw { background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; transition: background-size .438s var(--ease); padding-bottom: 1px; }
 a:hover .draw, a:focus-visible .draw, .draw:hover { background-size: 100% 1px; }
 
 /* ---- Home: two heatmaps ---- */
 .activity { position: relative; margin-bottom: 88px; }
 .range-toggle {
   position: absolute; right: 0; top: 0; z-index: 1;
-  font: 12px/18px var(--sans); letter-spacing: .06em; color: var(--faint); transition: color .2s ease;
+  font: 12px/18px var(--sans); letter-spacing: .06em; color: var(--faint); transition: color .25s ease;
 }
 .range-toggle:hover, .range-toggle:focus-visible { color: var(--ink); outline: none; }
-.range-toggle span { display: inline-block; transition: opacity .18s ease, transform .3s var(--ease); }
+.range-toggle span { display: inline-block; transition: opacity .225s ease, transform .375s var(--ease); }
 .range-toggle.turning span { opacity: 0; transform: translateY(-4px); }
 .maps { display: grid; grid-template-columns: 1fr; row-gap: 40px; column-gap: 32px; }
 .activity[data-range="month"] .maps, .activity[data-range="half"] .maps { grid-template-columns: 1fr 1fr; }
@@ -77,20 +86,20 @@ a:hover .draw, a:focus-visible .draw, .draw:hover { background-size: 100% 1px; }
 .today { margin: 6px 0 18px; display: flex; align-items: baseline; gap: 10px; }
 .today .n { font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
 .today .caption { color: var(--faint); }
-.hm { display: none; --gap: 3px; --stagger: 7ms; }
+.hm { display: none; --gap: 3px; --stagger: 9ms; }
 .activity[data-range="month"] .hm[data-span="month"],
 .activity[data-range="half"] .hm[data-span="half"],
 .activity[data-range="year"] .hm[data-span="year"] { display: block; }
-.hm[data-span="month"] { --gap: 6px; --stagger: 11ms; max-width: calc(7 * 36px + 6 * 6px); }
+.hm[data-span="month"] { --gap: 6px; --stagger: 14ms; max-width: calc(7 * 36px + 6 * 6px); }
 .hm[data-span="month"] .hm-cells { grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: none; grid-auto-flow: row; }
 .hm-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); column-gap: var(--gap); height: 18px; font: 11px/14px var(--sans); color: var(--faint); text-align: center; }
 .hm[data-span="month"] .c { border-radius: 14%; }
-.hm[data-span="half"] { --gap: 3px; --stagger: 14ms; }
+.hm[data-span="half"] { --gap: 3px; --stagger: 18ms; }
 .hm-months, .hm-cells { display: grid; grid-template-columns: repeat(var(--weeks), minmax(0, 1fr)); column-gap: var(--gap); }
 .hm-months { height: 18px; font: 11px/14px var(--sans); color: var(--faint); letter-spacing: .03em; }
 .hm-months span { white-space: nowrap; }
 .hm-cells { grid-template-rows: repeat(7, auto); grid-auto-flow: column; row-gap: var(--gap); }
-.c { display: block; aspect-ratio: 1; border-radius: 22%; background: var(--empty); animation: cell .55s var(--ease) both; animation-delay: calc(var(--c) * var(--stagger)); transition: box-shadow .15s ease; }
+.c { display: block; aspect-ratio: 1; border-radius: 22%; background: var(--empty); animation: cell .688s var(--ease) both; animation-delay: calc(var(--c) * var(--stagger)); transition: box-shadow .188s ease; }
 @keyframes cell { from { opacity: 0; transform: scale(.55); } }
 a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none; }
 .science .l1 { background: var(--science-1); } .science .l2 { background: var(--science-2); } .science .l3 { background: var(--science-3); } .science .l4 { background: var(--science-4); }
@@ -100,7 +109,7 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
   position: fixed; z-index: 10; left: 0; top: 0; pointer-events: none;
   padding: 5px 9px; border-radius: 5px; background: var(--ink); color: var(--paper);
   font: 12px/1.4 var(--sans); letter-spacing: .02em; white-space: nowrap;
-  opacity: 0; transform: translateY(3px); transition: opacity .15s ease, transform .2s var(--ease);
+  opacity: 0; transform: translateY(3px); transition: opacity .188s ease, transform .25s var(--ease);
 }
 .tip.shown { opacity: 1; transform: none; }
 
@@ -109,7 +118,7 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 .t:empty { display: none; }
 .titled { display: inline; }
 .entry-title:has(.t:empty) .d, h1:has(.t:empty) .d { color: inherit; }
-.entry.untitled > a .d { color: var(--ink); background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; transition: background-size .35s var(--ease); padding-bottom: 1px; }
+.entry.untitled > a .d { color: var(--ink); background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; transition: background-size .438s var(--ease); padding-bottom: 1px; }
 .entry.untitled > a:hover .d { background-size: 100% 1px; }
 .entry.untitled .sealed .d { color: var(--faint); }
 
@@ -119,12 +128,12 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 .entries { list-style: none; margin: 0; padding: 0; }
 .entry { scroll-margin-top: 35vh; }
 .entry > a, .entry > .sealed { display: flex; align-items: baseline; gap: 14px; padding: 4px 0; line-height: 32px; }
-.entry .d { flex: none; width: 3.1rem; font: 13px/32px var(--sans); letter-spacing: .03em; transition: color .25s ease; }
+.entry .d { flex: none; width: 3.1rem; font: 13px/32px var(--sans); letter-spacing: .03em; transition: color .312s ease; }
 .entry .entry-title { min-width: 0; }
 .entry > a:hover .d { color: var(--ink); }
 .tag { flex: none; font: 12px/32px var(--sans); letter-spacing: .04em; color: var(--faint); }
 .entry:target .d { color: var(--seal); }
-.entry:target { animation: mark 1.6s ease .3s both; }
+.entry:target { animation: mark 2s ease .375s both; }
 @keyframes mark { 0% { background: transparent; } 20% { background: rgba(176, 65, 46, .06); } 100% { background: transparent; } }
 .empty { color: var(--faint); font: 13px/1.6 var(--sans); }
 
@@ -136,21 +145,21 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
   position: absolute; left: calc(3.1rem + 14px); top: calc(100% - 2px); z-index: 2;
   width: max-content; max-width: min(20rem, 80vw); padding: 6px 10px; border-radius: 5px;
   background: var(--ink); color: var(--paper); font: 13px/1.6 var(--sans); letter-spacing: .02em; white-space: normal;
-  opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity .2s ease, transform .3s var(--ease);
+  opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity .25s ease, transform .375s var(--ease);
 }
 .sealed:hover::after, .sealed:focus::after { opacity: 1; transform: none; }
 
 /* Only the owner's browser, which holds the write token, sees the writing controls. */
-.site nav .new { display: none; position: relative; width: 26px; height: 26px; margin: -3px -6px 0 -4px; border-radius: 50%; transition: background .2s ease; }
+.site nav .new { display: none; position: relative; width: 26px; height: 26px; margin: -3px -6px 0 -4px; border-radius: 50%; transition: background .25s ease; }
 .owner .site nav .new { display: inline-block; }
-.site nav .new span::before, .site nav .new span::after { content: ""; position: absolute; left: 50%; top: 50%; background: var(--soft); transition: background .2s ease, transform .35s var(--ease); }
+.site nav .new span::before, .site nav .new span::after { content: ""; position: absolute; left: 50%; top: 50%; background: var(--soft); transition: background .25s ease, transform .438s var(--ease); }
 .site nav .new span::before { width: 12px; height: 1.5px; margin: -.75px 0 0 -6px; }
 .site nav .new span::after { width: 1.5px; height: 12px; margin: -6px 0 0 -.75px; }
 .site nav .new:hover { background: #F3F3F0; }
 .site nav .new:hover span::before, .site nav .new:hover span::after { background: var(--ink); }
 .site nav .new:hover span::before { transform: rotate(90deg); }
 .site nav .new:hover span::after { transform: rotate(90deg); }
-.continue { display: none; float: right; font: 12px/1.5 var(--sans); letter-spacing: .06em; color: var(--faint); transition: color .2s ease; }
+.continue { display: none; float: right; font: 12px/1.5 var(--sans); letter-spacing: .06em; color: var(--faint); transition: color .25s ease; }
 .continue:hover { color: var(--ink); }
 .owner .continue { display: inline; }
 
@@ -160,10 +169,14 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 .post h1 { margin: 6px 0 0; font-size: 27px; line-height: 1.45; font-weight: normal; }
 .text { white-space: pre-wrap; overflow-wrap: break-word; }
 .prose { overflow-wrap: break-word; }
+.prose, .text { font-family: var(--text); }
+/* Formulas in Times New Roman too; KaTeX keeps its own faces only for large delimiters and symbols. */
+.katex, .katex .mathrm, .katex .textrm, .katex .mathbf { font-family: "Times New Roman", Times, serif; }
+.katex .mathnormal, .katex .mathit { font-family: "Times New Roman", Times, serif; font-style: italic; }
 .prose p { margin: 0 0 1.15em; }
 .prose h2, .prose h3 { margin: 2em 0 .6em; font-weight: normal; line-height: 1.5; }
 .prose h2 { font-size: 21px; } .prose h3 { font-size: 18px; }
-.prose a { background: linear-gradient(var(--faint), var(--faint)) 0 100% / 100% 1px no-repeat; transition: background .3s ease; }
+.prose a { background: linear-gradient(var(--faint), var(--faint)) 0 100% / 100% 1px no-repeat; transition: background .375s ease; }
 .prose a:hover { background-image: linear-gradient(var(--ink), var(--ink)); }
 .prose img { max-width: 100%; height: auto; display: block; margin: 1.8em auto; border-radius: 2px; }
 .prose blockquote { margin: 1.4em 0; padding-left: 1.2em; border-left: 2px solid var(--line); color: var(--soft); }
@@ -174,8 +187,6 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 .prose table { border-collapse: collapse; margin: 1.4em 0; font-size: 15px; }
 .prose th, .prose td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; }
 .prose .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
-.prompt { margin-top: 64px; padding-top: 22px; border-top: 1px solid var(--line); }
-.prompt p { margin: 10px 0 0; color: var(--soft); white-space: pre-wrap; font-size: 15px; line-height: 1.85; }
 
 .missing { padding-top: 12vh; }
 

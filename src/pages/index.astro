@@ -62,9 +62,9 @@ const ranges = { month: '1 month', half: '6 months', year: '1 year' };
       activity.dataset.range = next;
       const to = activity.offsetHeight;
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        activity.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: 420, easing: 'cubic-bezier(.2,.7,.2,1)' });
+        activity.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: 525, easing: 'cubic-bezier(.2,.7,.2,1)' });
         toggle.classList.add('turning');
-        setTimeout(() => { toggle.firstElementChild.textContent = ranges[next]; toggle.classList.remove('turning'); }, 180);
+        setTimeout(() => { toggle.firstElementChild.textContent = ranges[next]; toggle.classList.remove('turning'); }, 225);
       } else toggle.firstElementChild.textContent = ranges[next];
     });
 

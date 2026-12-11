@@ -41,14 +41,14 @@
   --crepe-color-on-background: var(--ink); --crepe-color-on-surface: var(--ink);
   --crepe-color-outline: var(--line); --crepe-color-primary: var(--seal);
   --crepe-color-inline-code: var(--soft); --crepe-color-code-background: var(--empty);
-  --crepe-font-default: var(--serif); --crepe-font-code: var(--mono);
+  --crepe-font-default: var(--text); --crepe-font-code: var(--mono);
 }
 .paper-area .milkdown .ProseMirror {
   width: var(--paper-text-width); height: var(--paper-text-height);
   column-width: var(--paper-text-width); column-count: 1; column-fill: auto;
   column-gap: calc(2 * var(--paper-inset) + var(--paper-gap));
   margin: 0; padding: 0; outline: none; overflow: visible;
-  font: 17px/1.8 var(--serif); color: var(--ink); caret-color: var(--seal);
+  font: 17px/1.8 var(--text); color: var(--ink); caret-color: var(--seal);
   overflow-wrap: anywhere;
 }
 .paper-area .milkdown .ProseMirror :is(h1, h2, h3) { line-height: 1.45; font-weight: 500; margin: .8em 0 .3em; }

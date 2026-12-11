@@ -96,23 +96,23 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
 <style>
   .write { min-height: 60vh; }
   .gate, .desk, .trash { display: none; }
-  .write[data-state="trash"] .trash { display: block; width: min(100%, 34rem); margin: 0 auto; animation: rise .25s var(--ease) both; }
+  .write[data-state="trash"] .trash { display: block; width: min(100%, 34rem); margin: 0 auto; animation: rise .312s var(--ease) both; }
   .trash-back { display: inline-block; padding: 6px; color: var(--soft); margin-bottom: 12px; }
   #trash-list { display: grid; }
   #trash-list :global(a) { padding: 10px 6px; border-bottom: 1px solid var(--line); }
   #trash-list :global(a:hover) { color: var(--seal); }
   #trash-status { color: var(--soft); }
-  .write[data-state="locked"] .gate { display: block; max-width: 30rem; animation: rise .6s var(--ease) both; }
-  .write[data-state="ready"] .desk { display: block; animation: rise .6s var(--ease) both; }
+  .write[data-state="locked"] .gate { display: block; max-width: 30rem; animation: rise .75s var(--ease) both; }
+  .write[data-state="ready"] .desk { display: block; animation: rise .75s var(--ease) both; }
   .gate p { margin: 0 0 14px; }
   .gate-row, .token-row { display: flex; gap: 12px; margin-bottom: 12px; }
   .token-row[hidden] { display: none; }
-  .gate input { flex: 1; font: 15px/1 var(--mono); letter-spacing: .08em; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; outline: none; transition: border-color .2s; }
+  .gate input { flex: 1; font: 15px/1 var(--mono); letter-spacing: .08em; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; outline: none; transition: border-color .25s; }
   .gate input:focus { border-color: var(--soft); }
   #gate-note { color: var(--seal); margin-right: 12px; }
   .link { font: inherit; color: var(--faint); background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat; }
   .link:hover { color: var(--ink); }
-  .gate button[type="submit"], #save-token, #submit { font: 13px/1 var(--sans); letter-spacing: .04em; padding: 10px 16px; border-radius: 6px; background: var(--ink); color: var(--paper); transition: opacity .2s, transform .2s var(--ease); }
+  .gate button[type="submit"], #save-token, #submit { font: 13px/1 var(--sans); letter-spacing: .04em; padding: 10px 16px; border-radius: 6px; background: var(--ink); color: var(--paper); transition: opacity .25s, transform .25s var(--ease); }
   .gate button[type="submit"]:hover, #save-token:hover, #submit:hover { opacity: .86; }
   #submit:active { transform: scale(.97); }
   #submit:disabled, .gate button:disabled { opacity: .4; cursor: progress; }
@@ -129,29 +129,29 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
     position: absolute; z-index: 5; top: calc(100% + 6px); right: -7px; width: min(14rem, 70vw);
     max-height: 18rem; overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: 6px;
     background: var(--paper); box-shadow: 0 5px 16px rgb(38 42 37 / 8%);
-    animation: rise .18s var(--ease) both;
+    animation: rise .225s var(--ease) both;
   }
   #notes button {
     display: block; padding: 7px; width: 100%; overflow: hidden; text-align: left;
     white-space: nowrap; text-overflow: ellipsis;
   }
   #notes button:hover, #notes button:focus-visible { background: var(--empty); }
-  .quiet { font: 12px/1 var(--sans); letter-spacing: .04em; color: var(--soft); transition: color .2s; }
+  .quiet { font: 12px/1 var(--sans); letter-spacing: .04em; color: var(--soft); transition: color .25s; }
   .quiet:hover { color: var(--ink); }
   #status { color: var(--faint); min-width: 0; }
-  #status.flash { animation: fade-in .4s ease both; }
+  #status.flash { animation: fade-in .5s ease both; }
   #status[data-kind="refused"] { color: var(--seal); }
   #status[data-kind="done"] { color: var(--ink); }
   .view { display: none; color: var(--ink); }
   .submitted .view { display: inline; }
-  .sending #status::after { content: ""; display: inline-block; width: 18px; height: 1px; margin-left: 8px; vertical-align: middle; background: var(--seal); animation: busy 1s ease-in-out infinite; }
+  .sending #status::after { content: ""; display: inline-block; width: 18px; height: 1px; margin-left: 8px; vertical-align: middle; background: var(--seal); animation: busy 1.25s ease-in-out infinite; }
   @keyframes busy { 0%, 100% { transform: scaleX(.2); opacity: .4; } 50% { transform: scaleX(1); opacity: 1; } }
   @keyframes fade-in { from { opacity: 0; } }
 
   .forget { display: block; margin: 26px auto 0; color: var(--soft); }
   .forget:hover { color: var(--seal); }
   dialog { width: min(340px, calc(100% - 32px)); padding: 23px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--paper); }
-  dialog[open] { animation: rise .2s var(--ease) both; }
+  dialog[open] { animation: rise .25s var(--ease) both; }
   dialog::backdrop { background: rgb(38 42 37 / 12%); }
   dialog input { accent-color: var(--seal); }
   dialog fieldset { border: 0; margin: 15px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 9px; font: 13px var(--sans); }

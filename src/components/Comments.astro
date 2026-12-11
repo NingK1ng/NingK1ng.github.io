@@ -28,7 +28,7 @@ const { id } = Astro.props;
       strict: '1',
       reactionsEnabled: '0',
       inputPosition: 'bottom',
-      theme: 'preferred_color_scheme',
+      theme: 'light',
       session: localStorage.getItem(sessionKey) ?? '',
     });
     iframe = document.createElement('iframe');
@@ -59,7 +59,9 @@ const { id } = Astro.props;
 
 <style>
   .comments { margin-top: 48px; padding-top: 13px; border-top: 1px solid var(--line); }
-  summary { width: max-content; font: 13px var(--sans); color: var(--soft); cursor: pointer; }
-  .thread { margin-top: 12px; }
+  summary { width: max-content; list-style: none; font: 12px/1.5 var(--sans); letter-spacing: .06em; color: var(--soft); cursor: pointer; transition: color .312s ease; }
+  summary::-webkit-details-marker { display: none; }
+  summary:hover, .comments[open] summary { color: var(--ink); }
+  .thread { margin-top: 16px; animation: rise .875s var(--ease) both; }
   .thread :global(iframe) { width: 100%; height: 160px; border: 0; }
 </style>

@@ -13,7 +13,7 @@ export async function getStaticPaths() {
     .map((piece) => ({ params: { slug: piece.id }, props: { piece, continued: continuedBy[piece.id] } }));
 }
 const { piece, continued } = Astro.props;
-const { date, title = '', prompt, source } = piece.data;
+const { date, title = '', source } = piece.data;
 const Content = source === 'web' ? (await render(piece)).Content : null;
 // Written in 白 as plain text: line breaks and blank lines are kept exactly as typed.
 const text = (piece.body ?? '').replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
@@ -28,12 +28,6 @@ const text = (piece.body ?? '').replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, ''
     {Content
       ? <div class="prose rise" style="--i: 1"><Content /></div>
       : <div class="text rise" style="--i: 1">{text}</div>}
-    {prompt && (
-      <aside class="prompt rise" style="--i: 2">
-        <span class="caption" lang="en">Prompt</span>
-        <p>{prompt}</p>
-      </aside>
-    )}
     <Comments id={piece.data.id ?? `public-fiction-${piece.id}`} />
   </article>
 </Base>
