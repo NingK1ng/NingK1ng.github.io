@@ -43,6 +43,7 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
             {notes.map((note) => <button type="button" data-target={note.id}>{note.label}</button>)}
           </div></details>
           <button type="button" id="pick-image" class="quiet">Image</button>
+          <button type="button" id="voice" class="voice-button" aria-label="Dictate with TypeWhisper" data-stop-label="Stop dictation" aria-pressed="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.8" width="6" height="11.6" rx="3"/><path d="M5.8 10.8v.7a6.2 6.2 0 0 0 12.4 0v-.7M12 17.7v3.5m-3 0h6"/></svg></button>
           <input type="file" id="image-file" accept="image/*" multiple hidden />
           <span id="status" class="caption" role="status"></span>
           <a id="view" class="caption view" href={`/${section}/`}>View</a>

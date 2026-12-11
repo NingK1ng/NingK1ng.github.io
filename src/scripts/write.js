@@ -2,6 +2,7 @@ import { createRepo, REPO, toBase64 } from '../lib/github.js';
 import { countWritten, shortDay, writingDay } from '../lib/writing.js';
 import { redeem } from '../lib/device.js';
 import { activityRecorder, activityTotals, importPublic, mergeActivity, synchronizeWriter } from '../lib/writer-sync.js';
+import { bindWriterVoice, localVoiceCommand } from '../lib/writer-voice.js';
 
 const TOKEN = 'write:token';
 const $ = (id) => document.getElementById(id);
@@ -25,6 +26,20 @@ let opening = false;
 let sending = false;
 let saving = Promise.resolve();
 let imageWork = Promise.resolve();
+const voice = bindWriterVoice($('voice'), {
+  editor: () => editor,
+  command: (action, id) => localVoiceCommand(action, id, localStorage.getItem(TOKEN)),
+  canStart: () => !opening && !sending && !dialog.open,
+  status: text => setStatus(text, text ? 'refused' : ''),
+  label: 'Dictate with TypeWhisper',
+  failed: error => ({
+    unauthorized: 'Unlock this browser again',
+    busy: 'TypeWhisper is busy',
+    workflow: 'LaTeX workflow unavailable',
+    dictation: 'Dictation was interrupted',
+    typewhisper: 'Enable the TypeWhisper API',
+  })[error.message] ?? 'Open 白 on this Mac and allow local access',
+});
 
 const db = new Promise((resolve, reject) => {
   const request = indexedDB.open('write', 2);
@@ -159,6 +174,7 @@ async function open(target) {
   opening = true;
   $('open').open = false;
   try {
+    if (voice.active) await voice.finish();
     if (draft && editor) await save();
     const found = target ? (cached.get(target) ?? [...cached.values()].find(note => note.section === section && note.slug === target)) : null;
     const candidate = found ?? (target ? await publicNote(target) : fresh());
@@ -271,8 +287,10 @@ function visibilityChanged() {
   $('reason').required = sealed;
 }
 
-function showSync() {
+async function showSync() {
   if (!draft || sending || opening || dialog.open) return;
+  if (voice.active) await voice.finish();
+  if (sending || opening || dialog.open) return;
   $('writing-date').value = draft.day;
   form.elements.visibility.value = draft.visibility ?? 'draft';
   $('reason').value = draft.reason ?? '';

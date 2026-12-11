@@ -25,6 +25,7 @@ export function observeTypedInput(root, report, countsHere) {
   let composition = null;
   let paste = false;
   let ignored = false;
+  const inVoiceTarget = event => event.target instanceof Element && event.target.closest('.voice-target');
 
   const reset = () => counter.reset();
   const fromClipboard = () => {
@@ -39,9 +40,9 @@ export function observeTypedInput(root, report, countsHere) {
   root.addEventListener('keydown', (event) => {
     if (!event.isComposing && (event.key.startsWith('Arrow') || ['Home', 'End', 'PageUp', 'PageDown'].includes(event.key))) reset();
   }, true);
-  root.addEventListener('beforeinput', () => { ignored = !countsHere(); }, true);
+  root.addEventListener('beforeinput', (event) => { ignored = inVoiceTarget(event) || !countsHere(); }, true);
   root.addEventListener('compositionstart', (event) => {
-    if (event.isTrusted) composition = { count: countsHere(), lastInput: null };
+    if (event.isTrusted && !inVoiceTarget(event)) composition = { count: countsHere(), lastInput: null };
   }, true);
   root.addEventListener('compositionend', (event) => {
     if (!composition || (!event.isTrusted && (composition.lastInput === null || composition.lastInput !== event.data))) return;
@@ -50,6 +51,7 @@ export function observeTypedInput(root, report, countsHere) {
     setTimeout(() => { if (composition === finished) composition = null; }, 0);
   }, true);
   root.addEventListener('input', (event) => {
+    if (inVoiceTarget(event)) return;
     if (composition && event.isTrusted && event.inputType === 'insertCompositionText') {
       composition.lastInput = event.data;
     }

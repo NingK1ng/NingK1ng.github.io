@@ -66,3 +66,10 @@
 }
 .paper-area .milkdown .ProseMirror a { text-decoration: underline; text-underline-offset: 3px; }
 .paper-area .milkdown .crepe-placeholder::before { color: var(--soft); }
+.voice-button { display: inline-grid; place-items: center; padding: 3px 4px; color: var(--soft); }
+.voice-button[aria-pressed="true"] { color: var(--seal); }
+.voice-target { display: inline-block; position: relative; width: 0; height: 0; }
+.voice-target textarea {
+  position: absolute; width: 2px; height: 2px; padding: 0;
+  border: 0; opacity: 0; resize: none;
+}

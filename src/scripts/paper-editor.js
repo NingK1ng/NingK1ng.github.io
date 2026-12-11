@@ -1,8 +1,10 @@
 import { CrepeBuilder } from '@milkdown/crepe/builder';
 import { codeMirror } from '@milkdown/crepe/feature/code-mirror';
 import { latex } from '@milkdown/crepe/feature/latex';
-import { editorViewCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
-import { Plugin, Selection } from '@milkdown/kit/prose/state';
+import { editorViewCtx, editorViewOptionsCtx, parserCtx } from '@milkdown/kit/core';
+import { Slice } from '@milkdown/kit/prose/model';
+import { Plugin, PluginKey, Selection } from '@milkdown/kit/prose/state';
+import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { replaceAll, $prose } from '@milkdown/kit/utils';
 import '@milkdown/crepe/theme/common/prosemirror.css';
 import '@milkdown/crepe/theme/common/code-mirror.css';
@@ -33,6 +35,8 @@ export async function createPaperEditor(area, { initial, onChange, onTyped, onFi
   let pages = 1;
   let pendingFrame = 0;
   let revealCaret = false;
+  let voiceInput;
+  const voiceKey = new PluginKey('voiceInput');
 
   function schedule(follow = false) {
     revealCaret ||= follow;
@@ -145,6 +149,27 @@ export async function createPaperEditor(area, { initial, onChange, onTyped, onFi
       }));
     })
     .use($prose(() => new Plugin({
+      key: voiceKey,
+      state: {
+        init: () => null,
+        apply(transaction, bookmark) {
+          const next = transaction.getMeta(voiceKey);
+          return next === undefined ? bookmark?.map(transaction.mapping) : next;
+        },
+      },
+      props: {
+        decorations(state) {
+          const bookmark = voiceKey.getState(state);
+          if (!bookmark || !voiceInput) return null;
+          return DecorationSet.create(state.doc, [
+            Decoration.widget(bookmark.resolve(state.doc).from, voiceInput.parentElement, {
+              key: 'voice-input', side: -1, stopEvent: () => true, ignoreSelection: true,
+            }),
+          ]);
+        },
+      },
+    })))
+    .use($prose(() => new Plugin({
       view() {
         return {
           update(next, previous) {
@@ -192,6 +217,44 @@ export async function createPaperEditor(area, { initial, onChange, onTyped, onFi
       const { state } = view;
       view.dispatch(state.tr.replaceSelectionWith(state.schema.nodes.image.create({ src })).scrollIntoView());
       view.focus();
+    },
+    beginVoice() {
+      if (voiceInput || view.composing) return false;
+      resetTyping();
+      const holder = document.createElement('span');
+      holder.className = 'voice-target';
+      holder.contentEditable = 'false';
+      voiceInput = document.createElement('textarea');
+      voiceInput.setAttribute('aria-label', desktop ? '听写' : 'Dictation');
+      voiceInput.rows = 1;
+      voiceInput.spellcheck = false;
+      holder.append(voiceInput);
+      const { state } = view;
+      view.dispatch(state.tr.setMeta(voiceKey, state.selection.getBookmark()).setMeta('addToHistory', false));
+      voiceInput.focus();
+      holder.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return true;
+    },
+    voiceBuffer() { return voiceInput?.value ?? ''; },
+    endVoice(text) {
+      const { state } = view;
+      const bookmark = voiceKey.getState(state);
+      voiceInput = undefined;
+      if (!bookmark) return;
+      const transaction = state.tr.setMeta(voiceKey, null).setSelection(bookmark.resolve(state.doc));
+      if (text) {
+        // TypeWhisper returns Markdown. Parse the transcript only, so the
+        // rest of the article keeps its structure and its undo history.
+        let parsed;
+        try { parsed = crepe.editor.action(ctx => ctx.get(parserCtx)(text)); }
+        catch { parsed = null; }
+        if (parsed) transaction.replaceSelection(Slice.maxOpen(parsed.content, false));
+        else transaction.insertText(text);
+      } else {
+        transaction.setMeta('addToHistory', false);
+      }
+      view.dispatch(transaction.scrollIntoView());
+      if (document.hasFocus()) view.focus();
     },
     focus() { view.focus(); },
   };
