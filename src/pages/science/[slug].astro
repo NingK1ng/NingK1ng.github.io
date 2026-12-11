@@ -2,6 +2,7 @@
 import { render } from 'astro:content';
 import 'katex/dist/katex.min.css';
 import Base from '../../layouts/Base.astro';
+import Comments from '../../components/Comments.astro';
 import { science, displayTitle } from '../../lib/entries.js';
 import { dayOf, shortDay } from '../../lib/writing.js';
 
@@ -11,7 +12,7 @@ export async function getStaticPaths() {
 }
 const { post, continued } = Astro.props;
 const { Content } = await render(post);
-const day = dayOf(post.id);
+const day = post.data.date ?? dayOf(post.id);
 const title = post.data.title ?? '';
 ---
 <Base title={displayTitle(day, title)} section="science">
@@ -22,5 +23,6 @@ const title = post.data.title ?? '';
       <h1><span class="d">{shortDay(day)}</span> <span class="t">{title}</span></h1>
     </header>
     <div class="prose rise" style="--i: 1"><Content /></div>
+    <Comments id={post.data.id ?? `public-science-${post.id}`} />
   </article>
 </Base>

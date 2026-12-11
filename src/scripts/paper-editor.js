@@ -1,21 +1,20 @@
 import { CrepeBuilder } from '@milkdown/crepe/builder';
 import { codeMirror } from '@milkdown/crepe/feature/code-mirror';
 import { latex } from '@milkdown/crepe/feature/latex';
-import { placeholder } from '@milkdown/crepe/feature/placeholder';
 import { editorViewCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
 import { Plugin, Selection } from '@milkdown/kit/prose/state';
 import { replaceAll, $prose } from '@milkdown/kit/utils';
 import '@milkdown/crepe/theme/common/prosemirror.css';
 import '@milkdown/crepe/theme/common/code-mirror.css';
 import '@milkdown/crepe/theme/common/latex.css';
-import '@milkdown/crepe/theme/common/placeholder.css';
+import { observeTypedInput } from '../lib/typed-input.js';
 
 const GAP = 24;
 const A4 = 297 / 210;
 const MIN_SPREAD_WIDTH = 980;
 const MAX_PAGE_WIDTH = 790;
 
-export async function createPaperEditor(area, { initial, onChange, onFiles, imageURL, onRefused }) {
+export async function createPaperEditor(area, { initial, onChange, onTyped, onFiles, imageURL, onRefused, desktop = false }) {
   const viewport = area.querySelector('.paper-viewport');
   const track = area.querySelector('.paper-track');
   const frames = area.querySelector('.paper-frames');
@@ -27,7 +26,6 @@ export async function createPaperEditor(area, { initial, onChange, onFiles, imag
 
   let markdown = initial;
   let replacing = false;
-  let copied = null;
   let view;
   let width = 0;
   let inset = 0;
@@ -38,7 +36,7 @@ export async function createPaperEditor(area, { initial, onChange, onFiles, imag
 
   function schedule(follow = false) {
     revealCaret ||= follow;
-    if (!pendingFrame) pendingFrame = requestAnimationFrame(measure);
+    if (!pendingFrame) pendingFrame = desktop ? setTimeout(measure, 16) : requestAnimationFrame(measure);
   }
 
   function measure() {
@@ -46,7 +44,7 @@ export async function createPaperEditor(area, { initial, onChange, onFiles, imag
     const follow = revealCaret;
     revealCaret = false;
     if (!view || !area.clientWidth) return;
-    const capacity = area.clientWidth >= MIN_SPREAD_WIDTH ? 2 : 1;
+    const capacity = area.clientWidth >= (desktop ? 790 : MIN_SPREAD_WIDTH) ? 2 : 1;
     const target = Math.floor(Math.min(MAX_PAGE_WIDTH, (area.clientWidth - GAP * (capacity - 1)) / capacity));
     if (target !== width) {
       width = target;
@@ -97,8 +95,7 @@ export async function createPaperEditor(area, { initial, onChange, onFiles, imag
 
   const crepe = new CrepeBuilder({ root, defaultValue: initial })
     .addFeature(codeMirror)
-    .addFeature(latex)
-    .addFeature(placeholder, { text: 'Start writing…', mode: 'doc' });
+    .addFeature(latex);
 
   const takeFiles = (editorView, files, event, drop = false) => {
     const images = [...(files ?? [])].filter((file) => file.type.startsWith('image/'));
@@ -118,7 +115,7 @@ export async function createPaperEditor(area, { initial, onChange, onFiles, imag
     .config((ctx) => {
       ctx.update(editorViewOptionsCtx, (previous) => ({
         ...previous,
-        attributes: { role: 'textbox', 'aria-label': 'Article body', 'aria-multiline': 'true', spellcheck: 'false' },
+        attributes: { role: 'textbox', 'aria-label': desktop ? '正文' : 'Article body', 'aria-multiline': 'true', spellcheck: 'false' },
         nodeViews: {
           ...previous.nodeViews,
           image(node) {
@@ -134,22 +131,8 @@ export async function createPaperEditor(area, { initial, onChange, onFiles, imag
           return slice.content.textBetween(0, slice.content.size, '\n\n');
         },
         handleDOMEvents: {
-          copy(editorView) {
-            const { from, to } = editorView.state.selection;
-            copied = editorView.state.doc.textBetween(from, to, '\n\n');
-            return false;
-          },
-          cut(editorView) {
-            const { from, to } = editorView.state.selection;
-            copied = editorView.state.doc.textBetween(from, to, '\n\n');
-            return false;
-          },
           paste(editorView, event) {
-            if (takeFiles(editorView, event.clipboardData?.files, event)) return true;
-            if (copied && event.clipboardData?.getData('text/plain') === copied) return false;
-            event.preventDefault();
-            onRefused();
-            return true;
+            return takeFiles(editorView, event.clipboardData?.files, event);
           },
           drop(editorView, event) {
             if (takeFiles(editorView, event.dataTransfer?.files, event, true)) return true;
@@ -177,6 +160,12 @@ export async function createPaperEditor(area, { initial, onChange, onFiles, imag
   await crepe.create();
   view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
 
+  const resetTyping = onTyped ? observeTypedInput(root, onTyped, () => {
+    const position = view.state.selection.$from;
+    return Array.from({ length: position.depth + 1 }, (_, depth) => position.node(depth))
+      .every(node => !node.type.spec.code && !node.type.name.includes('math'));
+  }) : () => {};
+
   viewport.addEventListener('scroll', updateNavigation, { passive: true });
   back.addEventListener('click', () => turn(-1));
   forward.addEventListener('click', () => turn(1));
@@ -188,6 +177,7 @@ export async function createPaperEditor(area, { initial, onChange, onFiles, imag
   return {
     get value() { return markdown; },
     load(value) {
+      resetTyping();
       replacing = true;
       try {
         crepe.editor.action(replaceAll(value, true));

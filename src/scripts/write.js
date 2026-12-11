@@ -1,314 +1,369 @@
-// The paginated editor saves one Markdown draft. Text is typed here; images can be pasted or dropped.
-import { createRepo, freeFolder, GitHubError, withFrontMatter, splitFrontMatter, REPO } from '../lib/github.js';
-import { countWritten, inserted, shortDay, writingDay } from '../lib/writing.js';
+import { createRepo, REPO, toBase64 } from '../lib/github.js';
+import { countWritten, shortDay, writingDay } from '../lib/writing.js';
 import { redeem } from '../lib/device.js';
+import { activityRecorder, activityTotals, importPublic, mergeActivity, synchronizeWriter } from '../lib/writer-sync.js';
 
 const TOKEN = 'write:token';
 const $ = (id) => document.getElementById(id);
 const page = document.querySelector('.write');
 const section = page.dataset.section;
-const fiction = section === 'fiction';
-const label = fiction ? 'Fiction' : 'Science';
-const DRAFT = fiction ? 'write:fiction:draft' : 'write:draft';
+const oldDraft = section === 'fiction' ? 'write:fiction:draft' : 'write:draft';
 const directory = `content/${section}`;
-const RAW = `https://raw.githubusercontent.com/${REPO}/main/${directory}`;
+const raw = `https://raw.githubusercontent.com/${REPO}/main/${directory}`;
 const title = $('title');
+const dialog = $('publication');
+const form = $('publication-form');
 const status = $('status');
+const blobs = new Map();
+const ledger = activityRecorder();
+const cached = new Map();
+let state = {};
+let localActivity = {};
+let draft;
 let editor;
+let opening = false;
+let sending = false;
+let saving = Promise.resolve();
+let imageWork = Promise.resolve();
 
-// ---- Images: kept in IndexedDB until submitted, shown from memory meanwhile ----
-const store = new Promise((resolve, reject) => {
-  const open = indexedDB.open('write', 1);
-  open.onupgradeneeded = () => open.result.createObjectStore('images');
-  open.onsuccess = () => resolve(open.result);
-  open.onerror = () => reject(open.error);
+const db = new Promise((resolve, reject) => {
+  const request = indexedDB.open('write', 2);
+  request.onupgradeneeded = () => {
+    if (!request.result.objectStoreNames.contains('images')) request.result.createObjectStore('images');
+    request.result.createObjectStore('writer');
+  };
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
 });
-const tx = async (mode, run) => {
-  const db = await store;
+
+async function transact(store, mode, operation) {
+  const database = await db;
   return new Promise((resolve, reject) => {
-    const t = db.transaction('images', mode);
-    const request = run(t.objectStore('images'));
-    t.oncomplete = () => resolve(request?.result);
-    t.onerror = () => reject(t.error);
+    const transaction = database.transaction(store, mode);
+    const request = operation(transaction.objectStore(store));
+    transaction.oncomplete = () => resolve(request?.result);
+    transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error);
   });
-};
-const images = new Map(); // name -> { blob, url }
+}
 
-// ---- Draft: the text, which note it continues, and the note as it stood when today began ----
-const fresh = () => ({ title: '', body: '', target: null, pending: [], base: '', baseDay: writingDay(Date.now()), dirty: false });
-let draft = fresh();
-const saveDraft = () => {
-  draft.title = title.value;
-  draft.body = editor.value;
-  localStorage.setItem(DRAFT, JSON.stringify(draft));
-};
-const firstDay = () => (draft.target ? draft.target.slice(0, 10) : writingDay(Date.now()));
+const read = (key) => transact('writer', 'readonly', store => store.get(key));
+const write = (key, value) => transact('writer', 'readwrite', store => store.put(value, key));
+const fresh = () => ({
+  id: crypto.randomUUID(), section, day: writingDay(Date.now()), title: '', body: '',
+  visibility: 'draft', reason: '', continued: [], assets: {}, pending: [],
+});
+const repo = () => createRepo({ token: localStorage.getItem(TOKEN) });
 
-function say(text, kind = '') {
+function setStatus(text = '', kind = '') {
   status.textContent = text;
   status.dataset.kind = kind;
-  status.classList.remove('flash');
-  void status.offsetWidth;
-  status.classList.add('flash');
 }
 
-function where() {
+function showCount() {
   const today = writingDay(Date.now());
-  const first = firstDay();
-  $('day').textContent = shortDay(first);
-  $('continuing').textContent = draft.target && today > first ? ` · 续 ${shortDay(today)}` : '';
-  const open = $('open');
-  if (draft.target && ![...open.options].some((option) => option.value === draft.target)) {
-    // A note submitted after this page was built is not in the list yet.
-    open.add(new Option(`${shortDay(draft.target.slice(0, 10))} ${draft.title}`.trim(), draft.target), 1);
-  }
-  open.value = draft.target ?? '';
+  $('day').textContent = shortDay(draft.day);
+  $('continuing').textContent = draft.continued?.includes(today) ? ` · 续 ${shortDay(today)}` : '';
+  const total = countWritten(editor.value).toLocaleString();
+  const written = activityTotals(mergeActivity(state.activity, localActivity, ledger.events))[section][today] ?? 0;
+  $('count').textContent = `${total} · +${written.toLocaleString()}`;
 }
 
-/** Characters in the note, and what today added to it, by the same rule as the heatmap. */
-function count() {
-  const total = countWritten(editor.value);
-  const today = inserted(draft.base ?? '', editor.value);
-  $('count').textContent = `${total.toLocaleString('en-US')} ${total === 1 ? 'character' : 'characters'}` + (draft.target ? ` · +${today.toLocaleString('en-US')} today` : '');
-}
-
-let countTimer = 0;
-function imageURL(src) {
+function previewImage(src) {
   if (!src || /^(?:[a-z]+:|\/)/i.test(src)) return src;
   const name = src.replace(/^\.\//, '');
-  return images.get(name)?.url ?? (draft.target ? `${RAW}/${draft.target}/${name}` : src);
+  const data = draft.assets?.[name];
+  if (data) return `data:image/${name.endsWith('.png') ? 'png' : name.endsWith('.jpg') ? 'jpeg' : name.split('.').pop()};base64,${data}`;
+  return blobs.get(name)?.url ?? (draft.slug ? `${raw}/${draft.slug}/${name}` : src);
+}
+
+function save() {
+  draft.title = title.value;
+  draft.body = editor.value;
+  const snapshot = structuredClone(draft);
+  cached.set(snapshot.id, snapshot);
+  saving = saving.catch(() => {}).then(() => transact('writer', 'readwrite', store => {
+    store.put(snapshot, 'note:' + snapshot.id);
+    store.put(snapshot.id, 'active:' + section);
+    if (Object.keys(ledger.events).length) {
+      const eventKey = Object.keys(ledger.events)[0].slice(0, 36);
+      store.put({ events: structuredClone(ledger.events) }, 'activity:' + eventKey);
+    }
+  }));
+  return saving;
 }
 
 function changed() {
-  draft.dirty = true;
-  saveDraft();
-  where();
-  clearTimeout(countTimer);
-  countTimer = setTimeout(count, 90);
   page.classList.remove('submitted');
-  say('Draft saved', 'quiet');
+  setStatus();
+  showCount();
+  save().catch(() => setStatus('Could not save', 'refused'));
 }
 
-// ---- Typing only: refuse text from elsewhere, accept images ----
-let copiedTitle = null;
-const rememberTitle = () => { copiedTitle = title.value.slice(title.selectionStart, title.selectionEnd); };
-title.addEventListener('copy', rememberTitle);
-title.addEventListener('cut', rememberTitle);
-const refuse = () => say('Text has to be typed here', 'refused');
+function typed(day, count) {
+  if (!draft) return;
+  ledger.add(section, day, count);
+  if (day > draft.day && !draft.continued.includes(day)) draft.continued.push(day);
+  changed();
+}
 
-async function addImages(files) {
-  const openDraft = draft;
-  try {
-    for (const file of files) {
-      const { blob, ext } = await shrink(file);
-      if (draft !== openDraft) return;
-      const name = `img-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}.${ext}`;
-      await tx('readwrite', (s) => s.put(blob, name));
-      if (draft !== openDraft) {
-        await tx('readwrite', (s) => s.delete(name));
-        return;
-      }
-      images.set(name, { blob, url: URL.createObjectURL(blob) });
-      draft.pending.push(name);
-      editor.insertImage(`./${name}`);
-    }
-  } catch {
-    say('Could not insert the image', 'refused');
+function listNotes() {
+  const list = $('notes');
+  list.querySelectorAll('[data-private]').forEach(button => button.remove());
+  const local = [...cached.values()].filter(note => note.section === section && (note.body || note.title) &&
+    !list.querySelector(`[data-target="${String(note.slug ?? '').replace(/[^0-9-]/g, '')}"]`));
+  local.sort((left, right) => right.day.localeCompare(left.day));
+  for (const note of local) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.target = note.id;
+    button.dataset.private = '';
+    button.textContent = [shortDay(note.day), note.title].filter(Boolean).join(' ');
+    list.prepend(button);
   }
 }
 
-/** Long edge at most 2000 px; photographs as JPEG, screenshots and drawings stay PNG. */
-async function shrink(file) {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  const png = file.type === 'image/png' || file.type === 'image/gif';
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, png ? 'image/png' : 'image/jpeg', 0.86));
-  if (!blob) throw new Error('Image encoding failed');
-  return { blob, ext: png ? 'png' : 'jpg' };
+async function publicNote(target) {
+  if (!/^\d{4}-\d{2}-\d{2}(?:-\d+)?$/.test(target)) throw new Error('Invalid article');
+  const client = repo();
+  const head = await client.head();
+  const path = `${directory}/${target}/index.md`;
+  return importPublic(`public-${section}-${target}`, section, target, await client.read(path, head.commit));
 }
 
-const imagesIn = (list) => [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
-title.addEventListener('paste', (event) => {
-  const text = event.clipboardData?.getData('text/plain') ?? '';
-  if (text !== copiedTitle) { event.preventDefault(); refuse(); }
-});
-title.addEventListener('input', changed);
-$('pick-image').addEventListener('click', () => $('image-file').click());
-$('image-file').addEventListener('change', (event) => { addImages(imagesIn(event.target.files)); event.target.value = ''; });
+async function restoreImages(note) {
+  for (const name of note.pending ?? []) {
+    if (blobs.has(name)) continue;
+    const blob = await transact('images', 'readonly', store => store.get(name));
+    if (blob) blobs.set(name, { blob, url: URL.createObjectURL(blob) });
+  }
+}
 
-// ---- Opening a note to continue it ----
-const repo = () => createRepo({ token: localStorage.getItem(TOKEN) });
-
-/** The note as it stood when today began, from its history; empty if it was begun today. */
-async function baseline(target) {
-  const path = `${directory}/${target}/index.md`;
-  const start = new Date(Date.parse(`${writingDay(Date.now())}T04:00:00+08:00`)).toISOString();
-  const commits = await repo().call('GET', `commits?path=${encodeURIComponent(path)}&until=${start}&per_page=1`);
-  if (!Array.isArray(commits) || commits.length === 0) return '';
-  const text = await repo().read(path, commits[0].sha);
-  return text === null ? '' : splitFrontMatter(text).body;
+async function showDraft(note) {
+  draft = { ...fresh(), ...structuredClone(note) };
+  await restoreImages(draft);
+  title.value = draft.title;
+  if (editor) editor.load(draft.body);
+  else {
+    const { createPaperEditor } = await import('./paper-editor.js');
+    editor = await createPaperEditor(document.querySelector('.paper-area'), {
+      initial: draft.body, onChange: changed, onTyped: typed, onFiles: addImages,
+      imageURL: previewImage, onRefused: () => setStatus('Images only', 'refused'),
+    });
+  }
+  showCount();
 }
 
 async function open(target) {
-  if (!target) {
-    draft = fresh();
-  } else {
-    if (!/^\d{4}-\d{2}-\d{2}(?:-\d+)?$/.test(target)) { say('Could not open it', 'refused'); where(); return; }
-    say('Opening…');
-    const text = await fetch(`${RAW}/${target}/index.md`, { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
-    if (text === null) { say('Could not open it', 'refused'); where(); return; }
-    const { fields, body } = splitFrontMatter(text);
-    if (fiction && (fields.source !== 'web' || fields.sealed)) { say('Open this piece in 白', 'refused'); where(); return; }
-    draft = { ...fresh(), title: fields.title ?? '', body, target, base: await baseline(target).catch(() => body) };
-  }
-  title.value = draft.title;
-  editor.load(draft.body);
-  saveDraft();
-  where();
-  count();
-  say(target ? 'Opened' : 'New note', 'quiet');
-  editor.focus();
-}
-
-$('open').addEventListener('change', (event) => {
-  const target = event.target.value || null;
-  if (draft.dirty && !confirm('The draft has not been submitted. Replace it?')) { where(); return; }
-  open(target);
-});
-
-// ---- Submit ----
-async function submit() {
-  if (!localStorage.getItem(TOKEN) || $('submit').disabled) return;
-  if (!editor.value.trim()) { say('Nothing to submit', 'refused'); return; }
-  const button = $('submit');
-  button.disabled = true;
-  $('open').disabled = true;
-  page.classList.add('sending');
-  say('Submitting…');
-  saveDraft();
-  const today = writingDay(Date.now());
-  const body = editor.value;
-  const headline = title.value.trim();
-  const referenced = draft.pending.filter((name) => body.includes(`./${name}`) && images.has(name));
-  let folder = draft.target;
+  if (opening || sending) return;
+  opening = true;
+  $('open').open = false;
   try {
-    const client = repo();
-    await client.commit(
-      draft.target ? `${label} ${shortDay(draft.target.slice(0, 10))}${today > draft.target.slice(0, 10) ? ` 续 ${shortDay(today)}` : ''}` : `${label} ${shortDay(today)}`,
-      async (head) => {
-        folder = draft.target ?? freeFolder(await client.list(directory, head.commit), today);
-        const path = `${directory}/${folder}/index.md`;
-        let fields = {};
-        if (fiction && draft.target) {
-          const current = await client.read(path, head.commit);
-          fields = splitFrontMatter(current ?? '').fields;
-          if (fields.source !== 'web' || fields.sealed) throw new GitHubError(409, 'This piece cannot be edited online');
-        } else if (fiction) {
-          fields = { date: today, source: 'web' };
-        }
-        fields.title = headline;
-        const changes = [{ path, content: withFrontMatter(fields, body.replace(/\s+$/, '') + '\n') }];
-        for (const name of referenced) changes.push({ path: `${directory}/${folder}/${name}`, content: new Uint8Array(await images.get(name).blob.arrayBuffer()) });
-        return changes;
-      },
-    );
-    for (const name of referenced) await tx('readwrite', (s) => s.delete(name));
-    draft.pending = draft.pending.filter((name) => !referenced.includes(name));
-    draft.target = folder;
-    draft.dirty = editor.value !== body || title.value.trim() !== headline;
-    saveDraft();
-    where();
-    count();
-    say(draft.dirty ? 'Submitted · draft saved' : 'Submitted', 'done');
-    $('view').href = `/${section}/${folder}/`;
-    page.classList.add('submitted');
-  } catch (error) {
-    const reason = { 401: 'The token was refused', 403: 'The token cannot write here', 404: 'The token cannot see the repository', 409: 'This piece cannot be edited online', 422: 'The repository kept changing; try again' }[error.status];
-    say(reason ?? 'Could not reach GitHub', 'refused');
+    if (draft && editor) await save();
+    const found = target ? (cached.get(target) ?? [...cached.values()].find(note => note.section === section && note.slug === target)) : null;
+    const candidate = found ?? (target ? await publicNote(target) : fresh());
+    await showDraft(cached.get(candidate.id) ?? candidate);
+    await save();
+    setStatus();
+    editor.focus();
+  } catch {
+    setStatus('Could not open it', 'refused');
   } finally {
-    button.disabled = false;
-    $('open').disabled = false;
-    page.classList.remove('sending');
+    opening = false;
   }
 }
-$('submit').addEventListener('click', submit);
-addEventListener('keydown', (event) => {
-  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && page.dataset.state === 'ready') { event.preventDefault(); submit(); }
+
+function addImages(files) {
+  const target = draft;
+  imageWork = imageWork.catch(() => {}).then(async () => {
+    for (const file of files) {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      const png = file.type === 'image/png' || file.type === 'image/gif';
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, png ? 'image/png' : 'image/jpeg', 0.86));
+      if (!blob || draft !== target) return;
+      const name = `img-${crypto.randomUUID()}.${png ? 'png' : 'jpg'}`;
+      await transact('images', 'readwrite', store => store.put(blob, name));
+      if (draft !== target) return;
+      blobs.set(name, { blob, url: URL.createObjectURL(blob) });
+      draft.pending.push(name);
+      editor.insertImage(`./${name}`);
+    }
+    await saving;
+  }).catch(() => setStatus('Could not insert the image', 'refused'));
+}
+
+async function prepare(note) {
+  const assets = {};
+  for (const [name, value] of Object.entries(note.assets ?? {})) {
+    if (note.body.includes(name)) assets[name] = value;
+  }
+  for (const name of note.pending ?? []) {
+    if (!note.body.includes(name)) continue;
+    const blob = blobs.get(name)?.blob ?? await transact('images', 'readonly', store => store.get(name));
+    if (!blob) throw new Error('Missing image');
+    assets[name] = toBase64(new Uint8Array(await blob.arrayBuffer()));
+  }
+  return { ...note, assets };
+}
+
+async function sync() {
+  if (sending || opening) return;
+  const visibility = form.elements.visibility.value;
+  const reason = $('reason').value.trim();
+  if (visibility === 'sealed' && !reason) return;
+  sending = true;
+  $('confirm-sync').disabled = true;
+  $('cancel-sync').disabled = true;
+  $('sync-error').textContent = 'Syncing…';
+  try {
+    await imageWork;
+    Object.assign(draft, { visibility, reason, day: $('writing-date').value });
+    await save();
+    const records = await transact('writer', 'readonly', store => store.getAll());
+    const local = records.filter(item => item?.id && (item.body || item.title || state.bases?.[item.id]));
+    const events = mergeActivity(...records.filter(item => item?.events).map(item => item.events), ledger.events);
+    const tokens = localStorage.getItem(TOKEN);
+    const result = await synchronizeWriter({
+      token: tokens, state, notes: await Promise.all(local.map(prepare)), events,
+      apply: async notes => {
+        await transact('writer', 'readwrite', store => {
+          for (const note of notes) store.put({ ...note, pending: [] }, 'note:' + note.id);
+        });
+        for (const note of notes) cached.set(note.id, { ...note, pending: [] });
+        return [];
+      },
+      persist: async next => { await write('state', next); state = next; },
+    });
+    const id = result.conflicts[draft.id] ?? draft.id;
+    if (cached.has(id) && id !== draft.id) await showDraft(cached.get(id));
+    else if (result.notes[id] && (result.notes[id].body !== draft.body || result.notes[id].title !== draft.title)) {
+      await showDraft(cached.get(id) ?? result.notes[id]);
+    }
+    await save();
+    listNotes();
+    dialog.close();
+    const receipt = result.outcome[id];
+    if (receipt?.visibility === 'public') {
+      $('view').href = `/${section}/${receipt.slug}/`;
+      page.classList.add('submitted');
+    }
+    const conflict = Object.keys(result.conflicts).length || Object.values(result.outcome).some(item => item.conflict);
+    setStatus(conflict ? 'Versions kept' : 'Synced', conflict ? 'refused' : 'done');
+  } catch (error) {
+    const messages = { 401: 'The device needs to be unlocked again', 403: 'Writing permission unavailable', 404: 'Writing storage unavailable' };
+    $('sync-error').textContent = messages[error.status] ?? 'Could not sync';
+  } finally {
+    sending = false;
+    $('confirm-sync').disabled = false;
+    $('cancel-sync').disabled = false;
+  }
+}
+
+function visibilityChanged() {
+  const sealed = form.elements.visibility.value === 'sealed';
+  $('reason').hidden = !sealed;
+  $('reason').required = sealed;
+}
+
+function showSync() {
+  if (!draft || sending || opening || dialog.open) return;
+  $('writing-date').value = draft.day;
+  form.elements.visibility.value = draft.visibility ?? 'draft';
+  $('reason').value = draft.reason ?? '';
+  $('sync-error').textContent = '';
+  visibilityChanged();
+  dialog.showModal();
+}
+
+title.addEventListener('input', changed);
+$('open').addEventListener('toggle', () => { if ($('open').open) listNotes(); });
+$('notes').addEventListener('click', event => {
+  const button = event.target.closest('[data-target]');
+  if (button) open(button.dataset.target);
+});
+document.addEventListener('click', event => {
+  if (!$('open').contains(event.target)) $('open').open = false;
+});
+$('pick-image').addEventListener('click', () => $('image-file').click());
+$('image-file').addEventListener('change', event => { addImages(event.target.files); event.target.value = ''; });
+$('submit').addEventListener('click', showSync);
+$('cancel-sync').addEventListener('click', () => dialog.close());
+dialog.addEventListener('cancel', event => { if (sending) event.preventDefault(); });
+form.addEventListener('input', visibilityChanged);
+form.addEventListener('submit', event => { event.preventDefault(); sync(); });
+addEventListener('keydown', event => {
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && page.dataset.state === 'ready' && !event.isComposing) {
+    event.preventDefault();
+    if (dialog.open) form.requestSubmit();
+    else showSync();
+  }
 });
 
-// ---- Unlocking this browser: a device code from 白, or a token pasted once ----
 function unlocked(token) {
   localStorage.setItem(TOKEN, token);
   document.documentElement.classList.add('owner');
   start();
 }
-$('unlock').addEventListener('submit', async (event) => {
+
+$('unlock').addEventListener('submit', async event => {
   event.preventDefault();
-  const button = event.target.querySelector('button[type="submit"]');
+  const button = event.currentTarget.querySelector('button[type=submit]');
   button.disabled = true;
-  $('gate-note').textContent = 'Checking…';
-  try { unlocked(await redeem($('code').value, { repo: REPO })); $('gate-note').textContent = ''; }
-  catch { $('gate-note').textContent = 'That code did not work, or it has expired.'; }
+  try { unlocked(await redeem($('code').value, { repo: REPO })); }
+  catch { $('gate-note').textContent = 'Code unavailable or expired'; }
   finally { button.disabled = false; }
 });
-$('use-token').addEventListener('click', () => { document.querySelector('.token-row').hidden = false; $('token').focus(); });
-$('save-token').addEventListener('click', () => {
-  const value = $('token').value.trim();
-  if (!/^[A-Za-z0-9_]{20,255}$/.test(value)) { $('gate-note').textContent = 'That does not look like a GitHub token.'; return; }
-  unlocked(value);
+$('use-token').addEventListener('click', () => {
+  const row = document.querySelector('.token-row');
+  row.hidden = !row.hidden;
+  if (!row.hidden) $('token').focus();
 });
-$('forget').addEventListener('click', () => {
+$('save-token').addEventListener('click', () => {
+  const token = $('token').value.trim();
+  if (!/^[A-Za-z0-9_]{20,255}$/.test(token)) { $('gate-note').textContent = 'Invalid token'; return; }
+  $('token').value = '';
+  unlocked(token);
+});
+$('forget').addEventListener('click', async () => {
   if (!confirm('Forget the token in this browser? Writing will need a new device code.')) return;
+  await saving;
   localStorage.removeItem(TOKEN);
-  document.documentElement.classList.remove('owner');
-  page.dataset.state = 'locked';
+  location.reload();
 });
 
-// ---- Start: restore the draft, then follow ?new or ?open from the + button and Continue links ----
 async function start() {
   page.dataset.state = 'loading';
-  try { draft = { ...fresh(), ...JSON.parse(localStorage.getItem(DRAFT) ?? '{}') }; } catch { draft = fresh(); }
-  draft.pending ??= [];
-  for (const name of draft.pending) {
-    if (images.has(name)) continue;
-    const blob = await tx('readonly', (s) => s.get(name)).catch(() => null);
-    if (blob) images.set(name, { blob, url: URL.createObjectURL(blob) });
-  }
-  title.value = draft.title ?? '';
   try {
-    if (editor) editor.load(draft.body ?? '');
-    else {
-      const { createPaperEditor } = await import('./paper-editor.js');
-      editor = await createPaperEditor(document.querySelector('.paper-area'), {
-        initial: draft.body ?? '', onChange: changed, onFiles: addImages, imageURL, onRefused: refuse,
-      });
+    state = await read('state') ?? {};
+    const all = await transact('writer', 'readonly', store => store.getAll());
+    localActivity = mergeActivity(...all.filter(item => item?.events).map(item => item.events));
+    for (const note of all.filter(note => note?.id)) cached.set(note.id, note);
+    let remembered = cached.get(await read('active:' + section));
+    if (!remembered) {
+      const previous = JSON.parse(localStorage.getItem(oldDraft) ?? 'null');
+      if (previous?.body || previous?.title) {
+        const original = previous.target ? await publicNote(previous.target).catch(() => ({})) : {};
+        remembered = { ...fresh(), ...original, title: previous.title ?? '', body: previous.body ?? '', pending: previous.pending ?? [] };
+      }
     }
+    await showDraft(remembered ?? fresh());
+    if (remembered) await save();
+    page.dataset.state = 'ready';
+    const params = new URLSearchParams(location.search);
+    history.replaceState(null, '', location.pathname);
+    if (params.has('open')) await open(params.get('open'));
+    else if (params.has('new')) await open(null);
+    else editor.focus();
   } catch {
-    $('gate-note').textContent = 'Could not start the editor. Refresh to retry.';
+    $('gate-note').textContent = 'Could not start the editor';
     page.dataset.state = 'locked';
-    return;
   }
-  page.dataset.state = 'ready';
-  const params = new URLSearchParams(location.search);
-  history.replaceState(null, '', location.pathname);
-  const asked = params.has('open') ? params.get('open') : params.has('new') ? '' : undefined;
-  const today = writingDay(Date.now());
-  if (asked !== undefined && asked !== (draft.target ?? '') && !draft.dirty) { await open(asked || null); return; }
-  if (asked !== undefined && asked !== (draft.target ?? '')) say('Kept the draft you had not submitted', 'refused');
-  else if (draft.baseDay !== today) {
-    // A new day: what the note had when today began is what it has now.
-    draft.base = draft.target ? await baseline(draft.target).catch(() => draft.body) : '';
-    draft.baseDay = today;
-    saveDraft();
-  }
-  where();
-  count();
-  editor.focus();
 }
 
 if (localStorage.getItem(TOKEN)) start();

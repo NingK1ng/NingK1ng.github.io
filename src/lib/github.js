@@ -12,21 +12,20 @@ export class GitHubError extends Error {
 
 const utf8 = new TextEncoder();
 
-function toBase64(content) {
+export function toBase64(content) {
   const bytes = typeof content === 'string' ? utf8.encode(content) : content;
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
 }
 
-function fromBase64(text) {
-  const binary = atob(text.replace(/\s/g, ''));
-  return new TextDecoder().decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+export function base64Bytes(text) {
+  return Uint8Array.from(atob(text.replace(/\s/g, '')), (c) => c.charCodeAt(0));
 }
 
 export function createRepo({ token, repo = REPO, branch = 'main', api = 'https://api.github.com', fetch: request = globalThis.fetch.bind(globalThis) }) {
   async function call(method, path, body) {
-    const response = await request(`${api}/repos/${repo}/${path}`, {
+    const response = await request(`${api}/repos/${repo}${path ? '/' + path : ''}`, {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -56,8 +55,11 @@ export function createRepo({ token, repo = REPO, branch = 'main', api = 'https:/
 
   /** A text file at a commit, or null. */
   async function read(path, ref) {
-    const item = await call('GET', `contents/${path}?ref=${ref}`);
-    return item && typeof item.content === 'string' ? fromBase64(item.content) : null;
+    let item = await call('GET', `contents/${path}?ref=${ref}`);
+    if (!item) return null;
+    if (item.encoding === 'none' && item.sha) item = await call('GET', `git/blobs/${item.sha}`);
+    if (typeof item?.content !== 'string') throw new GitHubError(422, 'Unreadable file');
+    return new TextDecoder().decode(base64Bytes(item.content));
   }
 
   /**
@@ -68,6 +70,7 @@ export function createRepo({ token, repo = REPO, branch = 'main', api = 'https:/
     for (let attempt = 1; ; attempt++) {
       const base = await head();
       const changes = await prepare(base);
+      if (!changes.length) return base.commit;
       const entries = [];
       for (const change of changes) {
         if (change.remove) { entries.push({ path: change.path, mode: '100644', type: 'blob', sha: null }); continue; }

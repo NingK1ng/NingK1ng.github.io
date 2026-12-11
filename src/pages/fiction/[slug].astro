@@ -2,6 +2,7 @@
 import { render } from 'astro:content';
 import 'katex/dist/katex.min.css';
 import Base from '../../layouts/Base.astro';
+import Comments from '../../components/Comments.astro';
 import { displayTitle, fiction } from '../../lib/entries.js';
 import { shortDay } from '../../lib/writing.js';
 
@@ -20,7 +21,7 @@ const text = (piece.body ?? '').replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, ''
 <Base title={displayTitle(date, title)} section="fiction">
   <article class="post">
     <header class="rise" style="--i: 0">
-      {Content && <a class="continue" href={`/write/fiction/?open=${piece.id}`} lang="en">Continue</a>}
+      <a class="continue" href={`/write/fiction/?open=${piece.id}`} lang="en">Continue</a>
       <span class="caption" lang="en">{date.slice(0, 4)}{continued.length > 0 && ` · 续 ${continued.map(shortDay).join(', ')}`}</span>
       <h1><span class="d">{shortDay(date)}</span> <span class="t">{title}</span></h1>
     </header>
@@ -33,5 +34,6 @@ const text = (piece.body ?? '').replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, ''
         <p>{prompt}</p>
       </aside>
     )}
+    <Comments id={piece.data.id ?? `public-fiction-${piece.id}`} />
   </article>
 </Base>

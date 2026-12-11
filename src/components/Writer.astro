@@ -12,7 +12,7 @@ interface Props {
 const { section } = Astro.props;
 const label = section === 'fiction' ? 'Fiction' : 'Science';
 const posts = section === 'fiction'
-  ? await getCollection('fiction', ({ data }) => data.source === 'web' && !data.sealed)
+  ? await getCollection('fiction', ({ data }) => !data.sealed)
   : await getCollection('science');
 const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
   .map((post) => ({ id: post.id, label: displayTitle(dayOf(post.id), post.data.title ?? '') }));
@@ -39,15 +39,14 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
           <span class="caption count" id="count"></span>
         </div>
         <div class="actions">
-          <select id="open" aria-label="Continue a note">
-            <option value="">New note</option>
-            {notes.map((note) => <option value={note.id}>{note.label}</option>)}
-          </select>
+          <details id="open"><summary>Continue</summary><div id="notes">
+            {notes.map((note) => <button type="button" data-target={note.id}>{note.label}</button>)}
+          </div></details>
           <button type="button" id="pick-image" class="quiet">Image</button>
           <input type="file" id="image-file" accept="image/*" multiple hidden />
           <span id="status" class="caption" role="status"></span>
           <a id="view" class="caption view" href={`/${section}/`}>View</a>
-          <button type="button" id="submit">Submit <span class="key">⌘↵</span></button>
+          <button type="button" id="submit">Sync</button>
         </div>
       </div>
       <div class="paper-area">
@@ -64,6 +63,22 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
           </div>
         </div>
       </div>
+      <dialog id="publication" aria-label="Sync">
+        <form id="publication-form">
+          <input id="writing-date" type="date" aria-label="Writing date" required />
+          <fieldset aria-label="Visibility">
+            <label><input type="radio" name="visibility" value="draft" checked /> Private</label>
+            {section === 'fiction' && <label><input type="radio" name="visibility" value="sealed" /> Show reason</label>}
+            <label><input type="radio" name="visibility" value="public" /> Public</label>
+          </fieldset>
+          <textarea id="reason" rows="2" maxlength="1500" aria-label="Public reason" hidden></textarea>
+          <p id="sync-error" role="status"></p>
+          <div class="dialog-actions">
+            <button type="button" id="cancel-sync">Cancel</button>
+            <button type="submit" id="confirm-sync">Sync</button>
+          </div>
+        </form>
+      </dialog>
       <button type="button" id="forget" class="caption forget" lang="en">Forget this browser</button>
     </div>
   </div>
@@ -92,8 +107,20 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
   .where { display: flex; align-items: baseline; gap: 18px; }
   .count { color: var(--faint); font-variant-numeric: tabular-nums; }
   .actions { display: flex; align-items: center; gap: 18px; }
-  #open { font: 12px/1 var(--sans); letter-spacing: .03em; color: var(--soft); border: 0; background: none; padding: 4px 0; cursor: pointer; max-width: 14rem; }
-  #open:hover { color: var(--ink); }
+  #open { position: relative; font: 12px/1 var(--sans); color: var(--soft); }
+  #open summary { list-style: none; cursor: pointer; padding: 4px 0; }
+  #open summary::-webkit-details-marker { display: none; }
+  #notes {
+    position: absolute; z-index: 5; top: calc(100% + 6px); right: -7px; width: min(14rem, 70vw);
+    max-height: 18rem; overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--paper); box-shadow: 0 5px 16px rgb(38 42 37 / 8%);
+    animation: rise .18s var(--ease) both;
+  }
+  #notes button {
+    display: block; padding: 7px; width: 100%; overflow: hidden; text-align: left;
+    white-space: nowrap; text-overflow: ellipsis;
+  }
+  #notes button:hover, #notes button:focus-visible { background: var(--empty); }
   .quiet { font: 12px/1 var(--sans); letter-spacing: .04em; color: var(--soft); transition: color .2s; }
   .quiet:hover { color: var(--ink); }
   #status { color: var(--faint); min-width: 0; }
@@ -108,6 +135,14 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
 
   .forget { display: block; margin: 26px auto 0; color: var(--soft); }
   .forget:hover { color: var(--seal); }
+  dialog { width: min(340px, calc(100% - 32px)); padding: 23px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--paper); }
+  dialog[open] { animation: rise .2s var(--ease) both; }
+  dialog::backdrop { background: rgb(38 42 37 / 12%); }
+  dialog input { accent-color: var(--seal); }
+  dialog fieldset { border: 0; margin: 15px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 9px; font: 13px var(--sans); }
+  dialog textarea { width: 100%; resize: vertical; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); }
+  #sync-error { min-height: 1em; color: var(--seal); font: 12px var(--sans); }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 15px; }
 
   @media (max-width: 860px) {
     .bar { flex-wrap: wrap; }

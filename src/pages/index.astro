@@ -3,16 +3,24 @@ import Base from '../layouts/Base.astro';
 import Heatmap from '../components/Heatmap.astro';
 import UpdateLog from '../components/UpdateLog.astro';
 import fictionActivity from '../../data/fiction-activity.json';
+import typed from '../../data/typed-activity.json';
 import { science, fiction } from '../lib/entries.js';
 import { writingDay } from '../lib/writing.js';
 
 const today = writingDay(Date.now());
 const sci = await science();
 const fic = await fiction();
+const scienceCounts: Record<string, number> = {
+  ...Object.fromEntries(Object.entries(sci.counts).filter(([day]) => day < typed.from)),
+  ...typed.science,
+};
 // 白 reports how much was written each day, published or not; only these totals leave the phone.
-const fictionCounts: Record<string, number> = { ...fictionActivity };
+const fictionCounts: Record<string, number> = {
+  ...Object.fromEntries(Object.entries(fictionActivity).filter(([day]) => day < typed.from)),
+  ...typed.fiction,
+};
 for (const [day, count] of Object.entries(fic.webCounts)) {
-  fictionCounts[day] = (fictionCounts[day] ?? 0) + count;
+  if (day < typed.from) fictionCounts[day] = (fictionCounts[day] ?? 0) + count;
 }
 
 const ranges = { month: '1 month', half: '6 months', year: '1 year' };
@@ -21,12 +29,12 @@ const ranges = { month: '1 month', half: '6 months', year: '1 year' };
   <section class="activity rise" style="--i: 0" data-range="month" aria-label="Writing each day">
     <button class="range-toggle" type="button" lang="en" aria-label="Change the span shown"><span>{ranges.month}</span></button>
     <div class="maps">
-      <Heatmap label="Science" tone="science" counts={sci.counts} linked={sci.entries.map((e) => e.day)} href="/science/" today={today} />
+      <Heatmap label="Science" tone="science" counts={scienceCounts} linked={sci.entries.map((e) => e.day)} href="/science/" today={today} />
       <Heatmap label="Fiction" tone="fiction" counts={fictionCounts} linked={fic.entries.map((e) => e.day)} href="/fiction/" today={today} />
     </div>
   </section>
 
-  <UpdateLog scienceCounts={sci.counts} fictionCounts={fictionCounts} />
+  <UpdateLog scienceCounts={scienceCounts} fictionCounts={fictionCounts} />
 
   <div class="tip" role="tooltip" aria-hidden="true"></div>
   <script is:inline define:vars={{ ranges }}>

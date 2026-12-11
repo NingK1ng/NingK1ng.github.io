@@ -3,6 +3,9 @@
 import { getCollection } from 'astro:content';
 import { versions } from './history.js';
 import { dayOf, shortDay, writtenByDay } from './writing.js';
+import typed from '../../data/typed-activity.json';
+
+const uniqueDays = days => [...new Set(days)].sort();
 
 /** 11.22, or 11.22 林: untitled pieces are known by their date. */
 export const displayTitle = (day, title) => (title ? `${shortDay(day)} ${title}` : shortDay(day));
@@ -13,9 +16,12 @@ export async function science() {
   const counts = {};
   const continuedBy = {};
   for (const post of posts) {
-    const first = dayOf(post.id);
+    const first = post.data.date ?? dayOf(post.id);
     const days = writtenByDay(versions(post.filePath ?? `content/science/${post.id}/index.md`), first);
-    const continued = [...days.keys()].filter((day) => day > first);
+    const continued = uniqueDays([
+      ...[...days.keys()].filter(day => day > first && (!post.data.writer || day < typed.from)),
+      ...(post.data.continued ?? []),
+    ]);
     const href = `/science/${post.id}/`;
     const title = post.data.title ?? '';
     entries.push({ key: post.id, day: first, first, title, href });
@@ -36,7 +42,10 @@ export async function fiction() {
     let continued = piece.data.continued ?? [];
     if (source === 'web' && !sealed) {
       const days = writtenByDay(versions(piece.filePath ?? `content/fiction/${piece.id}/index.md`), first);
-      continued = [...days.keys()].filter((day) => day > first);
+      continued = uniqueDays([
+        ...continued,
+        ...[...days.keys()].filter(day => day > first && (!piece.data.writer || day < typed.from)),
+      ]);
       for (const [day, n] of days) webCounts[day] = (webCounts[day] ?? 0) + n;
     }
     continuedBy[piece.id] = continued;

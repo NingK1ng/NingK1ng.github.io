@@ -1,0 +1,305 @@
+import { base64Bytes, createRepo, freeFolder, GitHubError, splitFrontMatter, toBase64, withFrontMatter } from './github.js';
+
+export const PRIVATE_REPO = 'NingK1ng/bai-relay';
+const branch = 'writer';
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const keyPath = 'key.json';
+const indexPath = 'index.json';
+const activityPath = 'data/typed-activity.json';
+const publicationPath = 'data/writer-publications.json';
+const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
+const slugPattern = /^\d{4}-\d{2}-\d{2}(?:-\d+)?$/;
+const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/;
+export const attachmentPattern = /^(?:_attachments\/)?img-[a-z0-9-]+\.(?:png|jpe?g|gif|webp)$/;
+const sections = ['science', 'fiction'];
+
+async function digest(text) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text)));
+  return Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const importKey = (raw) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+
+async function encrypt(key, path, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(path) }, key, encoder.encode(text));
+  return JSON.stringify({ iv: toBase64(iv), data: toBase64(new Uint8Array(data)) });
+}
+
+async function decrypt(key, path, text) {
+  const { iv, data } = JSON.parse(text);
+  const plain = await crypto.subtle.decrypt({
+    name: 'AES-GCM', iv: base64Bytes(iv), additionalData: encoder.encode(path),
+  }, key, base64Bytes(data));
+  return decoder.decode(plain);
+}
+
+async function initializeBranch(repo) {
+  if (await repo.call('GET', `git/ref/heads/${branch}`)) return;
+  const tree = await repo.call('POST', 'git/trees', { tree: [{ path: 'README.md', mode: '100644', type: 'blob', content: 'Encrypted writer storage.\n' }] });
+  const root = await repo.call('POST', 'git/commits', { message: 'Initialize writer storage', tree: tree.sha, parents: [] });
+  try {
+    await repo.call('POST', 'git/refs', { ref: `refs/heads/${branch}`, sha: root.sha });
+  } catch (error) {
+    if (error.status !== 422 || !await repo.call('GET', `git/ref/heads/${branch}`)) throw error;
+  }
+}
+
+export function mergeActivity(...sources) {
+  const events = {};
+  for (const source of sources) {
+    for (const [key, value] of Object.entries(source ?? {})) {
+      if (!idPattern.test(key) || !sections.includes(value?.section) || !dayPattern.test(value.day) ||
+          !Number.isSafeInteger(value.count) || value.count < 1) continue;
+      if (!Object.hasOwn(events, key) || value.count > events[key].count) events[key] = value;
+    }
+  }
+  return events;
+}
+
+export function activityTotals(events) {
+  const totals = { science: {}, fiction: {} };
+  for (const { section, day, count } of Object.values(mergeActivity(events))) {
+    totals[section][day] = (totals[section][day] ?? 0) + count;
+  }
+  return totals;
+}
+
+export function normalizeNote(note) {
+  if (!idPattern.test(note.id) || !sections.includes(note.section) || !dayPattern.test(note.day) ||
+      typeof note.title !== 'string' || typeof note.body !== 'string') throw new Error('Invalid draft');
+  const continued = [...new Set((note.continued ?? []).filter(day => dayPattern.test(day) && day > note.day))].sort();
+  const assets = Object.fromEntries(Object.entries(note.assets ?? {}).filter(([path, data]) =>
+    attachmentPattern.test(path) && typeof data === 'string').sort(([left], [right]) => left.localeCompare(right)));
+  const visibility = note.visibility === 'public' ? 'public' :
+    note.visibility === 'sealed' && note.section === 'fiction' && note.reason?.trim() ? 'sealed' : 'draft';
+  return {
+    id: note.id, section: note.section, day: note.day, title: note.title, body: note.body, visibility,
+    reason: visibility === 'sealed' ? note.reason.trim() : '', continued, assets,
+    slug: slugPattern.test(note.slug ?? '') ? note.slug : '',
+    originalHash: /^[a-f0-9]{64}$/.test(note.originalHash ?? '') ? note.originalHash : '',
+    aliases: [...new Set((note.aliases ?? []).filter(id => idPattern.test(id)))].sort(),
+  };
+}
+
+export const noteHash = async (note) => digest(JSON.stringify(normalizeNote(note)));
+
+// The relay resets main independently. Only this branch receives encrypted drafts and activity.
+export async function syncPrivate({ token, request, notes = [], events = {}, existingKey }) {
+  const repo = createRepo({ token, repo: PRIVATE_REPO, branch, ...(request && { fetch: request }) });
+  if ((await repo.call('GET', ''))?.private !== true) throw new GitHubError(403, 'Private writing storage unavailable');
+  await initializeBranch(repo);
+  const wrap = await importKey(await crypto.subtle.digest('SHA-256', encoder.encode(`bai-writer-key-v1\n${token}`)));
+  const candidates = await Promise.all(notes.map(async (candidate) => {
+    const note = normalizeNote(candidate);
+    return { note, revision: await noteHash(note), base: candidate.base ?? '' };
+  }));
+  let result;
+  await repo.commit('Sync writing', async ({ commit }) => {
+    const wrapped = await repo.read(keyPath, commit);
+    const encryptedIndex = await repo.read(indexPath, commit);
+    let secret;
+    let needsWrap = !wrapped;
+    if (wrapped) {
+      try { secret = await decrypt(wrap, keyPath, wrapped); }
+      catch (error) {
+        if (!existingKey) throw error;
+        secret = existingKey;
+        needsWrap = true;
+      }
+    } else {
+      if (encryptedIndex) throw new Error('Missing writing key');
+      secret = existingKey || toBase64(crypto.getRandomValues(new Uint8Array(32)));
+    }
+    const key = await importKey(base64Bytes(secret));
+    const oldText = encryptedIndex ? await decrypt(key, indexPath, encryptedIndex) : '';
+    const old = oldText ? JSON.parse(oldText) : { revisions: {}, events: {} };
+    const revisions = { ...old.revisions };
+    const activity = mergeActivity(old.events, events);
+    const changes = [];
+    const written = {};
+    const conflicts = {};
+    const publishable = {};
+    for (const { note, revision, base } of candidates) {
+      if (revisions[note.id] === revision) {
+        written[note.id] = note;
+        publishable[note.id] = note;
+        continue;
+      }
+      if (base && revision === base && revisions[note.id]) continue;
+      const collided = revisions[note.id] && revisions[note.id] !== base;
+      const copy = collided ? normalizeNote({
+        ...note, id: `conflict-${revision.slice(0, 32)}`, visibility: 'draft', slug: '',
+      }) : note;
+      const hash = collided ? await noteHash(copy) : revision;
+      if (revisions[copy.id] !== hash) {
+        const path = `drafts/${copy.id}.json`;
+        changes.push({ path, content: await encrypt(key, path, JSON.stringify(copy)) });
+        revisions[copy.id] = hash;
+      }
+      written[copy.id] = copy;
+      if (collided) conflicts[note.id] = copy.id;
+      else publishable[note.id] = note;
+    }
+    const text = JSON.stringify({ revisions, events: activity });
+    if (text !== oldText) changes.push({ path: indexPath, content: await encrypt(key, indexPath, text) });
+    if (needsWrap) changes.push({ path: keyPath, content: await encrypt(wrap, keyPath, secret) });
+    const missing = Object.keys(revisions).filter(id => !Object.hasOwn(written, id));
+    const loaded = await Promise.all(missing.map(async (id) => {
+      if (!idPattern.test(id)) throw new Error('Invalid draft ID');
+      const path = `drafts/${id}.json`;
+      const value = JSON.parse(await decrypt(key, path, await repo.read(path, commit)));
+      if (value.id !== id || await noteHash(value) !== revisions[id]) throw new Error('Invalid draft revision');
+      return [id, value];
+    }));
+    result = { key: secret, activity, revisions, notes: { ...Object.fromEntries(loaded), ...written }, conflicts, publishable };
+    return changes;
+  });
+  return result;
+}
+
+// Explicit projection. Private drafts and their attachments never become blobs in the public repo.
+export async function syncPublic({ token, request, notes, events }) {
+  const repo = createRepo({ token, ...(request && { fetch: request }) });
+  let outcome = {};
+  const receipt = await repo.commit('Sync writing', async ({ commit }) => {
+    const previous = await repo.read(publicationPath, commit);
+    const map = previous ? JSON.parse(previous) : {};
+    const oldCounts = await repo.read(activityPath, commit);
+    const totals = activityTotals(events);
+    const prior = oldCounts ? JSON.parse(oldCounts) : {};
+    const counts = { from: prior.from ?? '2026-12-11' };
+    for (const section of sections) {
+      counts[section] = { ...totals[section] };
+      for (const [day, number] of Object.entries(prior[section] ?? {})) {
+        // A stale client must not lower a total another device has already published.
+        counts[section][day] = Math.max(number, counts[section][day] ?? 0);
+      }
+    }
+    const changes = [];
+    outcome = {};
+    const folders = {};
+    let fictionIndex;
+    for (const item of notes) {
+      const note = normalizeNote(item);
+      const old = Object.hasOwn(map, note.id) ? map[note.id] : undefined;
+      let slug = old?.slug || note.slug;
+      let legacySeal = false;
+      if (!slug && note.section === 'fiction') {
+        if (!fictionIndex) fictionIndex = JSON.parse(await repo.read('data/fiction-index.json', commit) ?? '{}');
+        const matches = [...new Set([note.id, ...note.aliases].map(id => fictionIndex[id]).filter(Boolean))];
+        if (matches.length > 1) {
+          outcome[note.id] = { conflict: true };
+          continue;
+        }
+        slug = matches[0];
+        legacySeal = Boolean(slug) && note.visibility === 'sealed';
+      }
+      if (note.visibility === 'draft' && !old && !slug) continue;
+      if (slug && !slugPattern.test(slug)) throw new Error('Invalid published path');
+      const parent = `content/${note.section}`;
+      if (!folders[note.section]) folders[note.section] = await repo.list(parent, commit);
+      const target = slug || freeFolder(folders[note.section], note.day);
+      const folder = `${parent}/${target}`;
+      const path = `${folder}/index.md`;
+      const current = slug ? await repo.read(path, commit) : null;
+      if (current && !(legacySeal && splitFrontMatter(current).fields.sealed) &&
+          await digest(current) !== (old?.hash || note.originalHash)) {
+        outcome[note.id] = { conflict: true };
+        continue;
+      }
+      // Legacy writers can still submit through their old interface. Never replace a different article.
+      if (slug && !current && !old?.removed) {
+        outcome[note.id] = { conflict: true };
+        continue;
+      }
+      if (note.visibility === 'draft') {
+        if (current) changes.push({ path, remove: true });
+        for (const asset of old?.assets ?? []) {
+          if (attachmentPattern.test(asset)) changes.push({ path: `${folder}/${asset}`, remove: true });
+        }
+        if (!old?.removed) map[note.id] = { slug: target, removed: true };
+      } else {
+        const sealed = note.visibility === 'sealed';
+        const fields = { id: note.id, date: note.day, title: note.title, continued: note.continued, writer: 1 };
+        if (sealed) fields.sealed = note.reason;
+        else if (note.section === 'fiction') fields.source = 'web';
+        const text = withFrontMatter(fields, sealed ? '' : note.body.replace(/\s+$/, '') + '\n');
+        const assets = sealed ? [] : Object.keys(note.assets);
+        const hash = await digest(text);
+        const assetHashes = {};
+        for (const asset of assets) assetHashes[asset] = await digest(note.assets[asset]);
+        if (current !== text) changes.push({ path, content: text });
+        for (const asset of old?.assets ?? []) {
+          if (attachmentPattern.test(asset) && !assets.includes(asset)) changes.push({ path: `${folder}/${asset}`, remove: true });
+        }
+        for (const asset of assets) {
+          if (old?.assetHashes?.[asset] !== assetHashes[asset]) changes.push({ path: `${folder}/${asset}`, content: base64Bytes(note.assets[asset]) });
+        }
+        map[note.id] = { slug: target, hash, assets, assetHashes };
+      }
+      folders[note.section].push(target);
+      outcome[note.id] = { slug: target, visibility: note.visibility };
+    }
+    const next = JSON.stringify(map);
+    if (next !== (previous?.trim() ?? '{}')) changes.push({ path: publicationPath, content: next + '\n' });
+    const nextCounts = JSON.stringify(counts);
+    if (nextCounts !== oldCounts?.trim()) changes.push({ path: activityPath, content: nextCounts + '\n' });
+    return changes;
+  });
+  return { receipt, outcome };
+}
+
+export function writerMetadata(note) {
+  const { day, visibility, reason, continued, slug, originalHash } = note;
+  return { day, visibility, reason, continued, slug, originalHash };
+}
+
+export function activityRecorder() {
+  const session = crypto.randomUUID();
+  const events = {};
+  return {
+    events,
+    add(section, day, units) {
+      const id = `${session}-${section}-${day}`;
+      events[id] = { section, day, count: (events[id]?.count ?? 0) + units };
+    },
+  };
+}
+
+export async function synchronizeWriter({ token, request, state, notes, events, apply, persist }) {
+  const sent = Object.fromEntries(notes.map(note => [note.id, normalizeNote(note)]));
+  const result = await syncPrivate({
+    token, request, notes: notes.map(note => ({ ...note, base: state.bases?.[note.id] })),
+    events: mergeActivity(state.activity, events), existingKey: state.key,
+  });
+  const received = [];
+  for (const [id, note] of Object.entries(result.notes)) {
+    if (sent[id] && await noteHash(sent[id]) === result.revisions[id]) continue;
+    received.push(note);
+  }
+  const failures = new Set(await apply(received));
+  const next = { key: result.key, activity: result.activity, bases: { ...state.bases }, metadata: { ...state.metadata } };
+  for (const [id, note] of Object.entries(result.notes)) {
+    if (failures.has(id)) continue;
+    next.bases[id] = result.revisions[id];
+    next.metadata[id] = writerMetadata(note);
+  }
+  await persist(next);
+  const publication = await syncPublic({
+    token, request, notes: Object.values(result.publishable), events: result.activity,
+  });
+  return { ...publication, conflicts: result.conflicts, failures: [...failures], notes: result.notes };
+}
+
+export async function importPublic(id, section, slug, text) {
+  if (!slugPattern.test(slug) || typeof text !== 'string') throw new Error('Unreadable article');
+  const { fields, body } = splitFrontMatter(text);
+  return normalizeNote({
+    id: fields.id && idPattern.test(fields.id) ? fields.id : id, section, slug,
+    day: fields.date ?? slug.slice(0, 10), title: fields.title ?? '', body,
+    visibility: fields.sealed ? 'sealed' : 'public', reason: fields.sealed, continued: fields.continued,
+    originalHash: await digest(text),
+  });
+}

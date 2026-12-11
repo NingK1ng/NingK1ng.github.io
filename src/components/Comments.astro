@@ -1,0 +1,65 @@
+---
+const { id } = Astro.props;
+---
+<details class="comments" id="comments" data-article={id}>
+  <summary lang="en">Comment</summary>
+  <div class="thread"></div>
+</details>
+
+<script>
+  const origin = 'https://giscus.app';
+  const sessionKey = 'giscus-session';
+  const comments = document.querySelector<HTMLDetailsElement>('.comments');
+  const thread = comments?.querySelector('.thread');
+  const page = new URL(location.href);
+  const code = page.searchParams.get('giscus');
+  let iframe: HTMLIFrameElement | undefined;
+
+  function mount() {
+    if (iframe || !comments || !thread) return;
+    const params = new URLSearchParams({
+      origin: page.origin + page.pathname + '#comments',
+      backLink: page.origin + page.pathname,
+      repo: 'NingK1ng/NingK1ng.github.io',
+      repoId: 'R_kgDOUmtMDg',
+      category: 'Announcements',
+      categoryId: 'DIC_kwDOUmtMDs4DNNsC',
+      term: comments.dataset.article ?? '',
+      strict: '1',
+      reactionsEnabled: '0',
+      inputPosition: 'bottom',
+      theme: 'preferred_color_scheme',
+      session: localStorage.getItem(sessionKey) ?? '',
+    });
+    iframe = document.createElement('iframe');
+    iframe.title = 'Comments';
+    iframe.src = origin + '/en/widget?' + params.toString();
+    thread.append(iframe);
+  }
+
+  addEventListener('message', event => {
+    if (event.origin !== origin || event.source !== iframe?.contentWindow) return;
+    const height = event.data?.giscus?.resizeHeight;
+    if (iframe && Number.isFinite(height)) iframe.style.height = Math.min(20000, Math.max(80, height)) + 'px';
+    if (event.data?.giscus?.signOut) {
+      localStorage.removeItem(sessionKey);
+      iframe?.remove();
+      iframe = undefined;
+      mount();
+    }
+  });
+  comments?.addEventListener('toggle', () => { if (comments.open) mount(); });
+  if (code && comments) {
+    localStorage.setItem(sessionKey, code);
+    page.searchParams.delete('giscus');
+    history.replaceState(null, '', page.pathname + page.search + '#comments');
+    comments.open = true;
+  }
+</script>
+
+<style>
+  .comments { margin-top: 48px; padding-top: 13px; border-top: 1px solid var(--line); }
+  summary { width: max-content; font: 13px var(--sans); color: var(--soft); cursor: pointer; }
+  .thread { margin-top: 12px; }
+  .thread :global(iframe) { width: 100%; height: 160px; border: 0; }
+</style>
