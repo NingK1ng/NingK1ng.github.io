@@ -82,7 +82,7 @@ function showCount() {
   const total = countWritten(editor.value).toLocaleString();
   const written = (activityTotals(mergeActivity(state.activity, localActivity, ledger.events))[section][today] ?? 0)
     + (state.voiceTotals?.[section]?.[today] ?? 0);
-  $('count').textContent = `${total} · +${written.toLocaleString()}`;
+  $('count').textContent = `${total} characters · +${written.toLocaleString()} today`;
 }
 
 function previewImage(src) {
