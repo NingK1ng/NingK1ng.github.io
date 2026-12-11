@@ -2,16 +2,18 @@ import { CrepeBuilder } from '@milkdown/crepe/builder';
 import { codeMirror } from '@milkdown/crepe/feature/code-mirror';
 import { latex } from '@milkdown/crepe/feature/latex';
 import { editorViewCtx, editorViewOptionsCtx, parserCtx } from '@milkdown/kit/core';
+import { imageSchema } from '@milkdown/kit/preset/commonmark';
 import { Slice } from '@milkdown/kit/prose/model';
 import { closeHistory } from '@milkdown/kit/prose/history';
 import { Plugin, PluginKey, Selection } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
-import { replaceAll, $prose } from '@milkdown/kit/utils';
+import { replaceAll, $prose, $remark, $view } from '@milkdown/kit/utils';
 import '@milkdown/crepe/theme/common/prosemirror.css';
 import '@milkdown/crepe/theme/common/code-mirror.css';
 import '@milkdown/crepe/theme/common/latex.css';
 import { observeTypedInput } from '../lib/typed-input.js';
 import { writingDay } from '../lib/writing.js';
+import { layoutMath } from '../lib/math-layout.js';
 import { captureVoice, matchVoiceToDocument, restoreVoice, tagDictation, voiceOriginEdits, voiceOriginMark } from './voice-origin.js';
 
 const GAP = 24;
@@ -41,6 +43,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   let voiceInput;
   let voicePreview;
   let voiceDay;
+  let parsingDictation = false;
   const voiceKey = new PluginKey('voiceInput');
 
   function schedule(follow = false) {
@@ -103,8 +106,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   }
 
   const crepe = new CrepeBuilder({ root, defaultValue: initial })
-    .addFeature(codeMirror)
-    .addFeature(latex);
+    .addFeature(codeMirror, { previewOnlyByDefault: true });
 
   const takeFiles = (editorView, files, event, drop = false) => {
     const images = [...(files ?? [])].filter((file) => file.type.startsWith('image/'));
@@ -120,22 +122,14 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     return true;
   };
 
+  crepe.editor.use($remark('displayMathLayout', () => () =>
+    (tree, file) => layoutMath(tree, file, parsingDictation)));
+  crepe.addFeature(latex);
   crepe.editor
     .config((ctx) => {
       ctx.update(editorViewOptionsCtx, (previous) => ({
         ...previous,
         attributes: { role: 'textbox', 'aria-label': desktop ? '正文' : 'Article body', 'aria-multiline': 'true', spellcheck: 'false' },
-        nodeViews: {
-          ...previous.nodeViews,
-          image(node) {
-            const dom = document.createElement('img');
-            dom.src = imageURL(node.attrs.src);
-            dom.alt = node.attrs.alt;
-            dom.title = node.attrs.title;
-            dom.addEventListener('load', () => schedule(true));
-            return { dom };
-          },
-        },
         clipboardTextSerializer(slice) {
           return slice.content.textBetween(0, slice.content.size, '\n\n');
         },
@@ -153,6 +147,14 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
         },
       }));
     })
+    .use($view(imageSchema.node, () => node => {
+      const dom = document.createElement('img');
+      dom.src = imageURL(node.attrs.src);
+      dom.alt = node.attrs.alt;
+      dom.title = node.attrs.title;
+      dom.addEventListener('load', () => schedule(true));
+      return { dom };
+    }))
     .use(voiceOriginMark)
     .use(voiceOriginEdits)
     .use($prose(() => new Plugin({
@@ -274,8 +276,10 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
         // TypeWhisper returns Markdown. Parse the transcript only, so the
         // rest of the article keeps its structure and its undo history.
         let parsed;
+        parsingDictation = true;
         try { parsed = parse(text); }
         catch { parsed = null; }
+        finally { parsingDictation = false; }
         if (parsed) transaction.replaceSelection(Slice.maxOpen(parsed.content, false));
         else transaction.insertText(text);
         tagDictation(transaction, voiceDay);

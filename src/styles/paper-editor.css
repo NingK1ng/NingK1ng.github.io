@@ -58,6 +58,10 @@
   max-width: 100%; max-height: calc(var(--paper-text-height) - 40px);
   object-fit: contain; vertical-align: middle; break-inside: avoid;
 }
+.paper-area .milkdown .ProseMirror .milkdown-code-block:has(.katex-display) { break-inside: avoid; }
+.paper-area .milkdown .ProseMirror .katex-display {
+  overflow-x: auto; overflow-y: hidden; padding: 4px 0;
+}
 .paper-area .milkdown .ProseMirror pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .paper-area .milkdown .ProseMirror table { width: 100%; table-layout: fixed; border-collapse: collapse; }
 .paper-area .milkdown .ProseMirror :is(td, th) { padding: 4px; border: 1px solid var(--line); }
