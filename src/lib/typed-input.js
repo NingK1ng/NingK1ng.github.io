@@ -41,15 +41,18 @@ export function observeTypedInput(root, report, countsHere) {
   }, true);
   root.addEventListener('beforeinput', () => { ignored = !countsHere(); }, true);
   root.addEventListener('compositionstart', (event) => {
-    if (event.isTrusted) composition = { count: countsHere() };
+    if (event.isTrusted) composition = { count: countsHere(), lastInput: null };
   }, true);
   root.addEventListener('compositionend', (event) => {
-    if (!event.isTrusted || !composition) return;
+    if (!composition || (!event.isTrusted && (composition.lastInput === null || composition.lastInput !== event.data))) return;
     if (composition.count) counter.insert(event.data);
     const finished = composition;
     setTimeout(() => { if (composition === finished) composition = null; }, 0);
   }, true);
   root.addEventListener('input', (event) => {
+    if (composition && event.isTrusted && event.inputType === 'insertCompositionText') {
+      composition.lastInput = event.data;
+    }
     if (!event.isTrusted || event.isComposing || composition || paste) return;
     if (event.inputType === 'insertText' && !ignored) counter.insert(event.data);
     else reset();
