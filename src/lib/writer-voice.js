@@ -26,7 +26,8 @@ export function bindWriterVoice(button, { editor, command, canStart, status, lab
         return;
       }
       if (result.status === 'failed') throw new Error(result.error);
-      timer = setTimeout(read, 650);
+      if (typeof result.partial === 'string') editor()?.updateVoice(result.partial);
+      timer = setTimeout(read, current.stopping ? 650 : 300);
     } catch (error) {
       if (session !== current) return;
       reset(editor()?.voiceBuffer());

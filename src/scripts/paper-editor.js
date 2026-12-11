@@ -36,6 +36,7 @@ export async function createPaperEditor(area, { initial, onChange, onTyped, onFi
   let pendingFrame = 0;
   let revealCaret = false;
   let voiceInput;
+  let voicePreview;
   const voiceKey = new PluginKey('voiceInput');
 
   function schedule(follow = false) {
@@ -228,18 +229,26 @@ export async function createPaperEditor(area, { initial, onChange, onTyped, onFi
       voiceInput.setAttribute('aria-label', desktop ? '听写' : 'Dictation');
       voiceInput.rows = 1;
       voiceInput.spellcheck = false;
-      holder.append(voiceInput);
+      voicePreview = document.createElement('span');
+      voicePreview.className = 'voice-preview';
+      holder.append(voicePreview, voiceInput);
       const { state } = view;
       view.dispatch(state.tr.setMeta(voiceKey, state.selection.getBookmark()).setMeta('addToHistory', false));
       voiceInput.focus();
       holder.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       return true;
     },
-    voiceBuffer() { return voiceInput?.value ?? ''; },
+    updateVoice(text) {
+      if (!voicePreview || voicePreview.textContent === text) return;
+      voicePreview.textContent = text;
+      schedule(true);
+    },
+    voiceBuffer() { return voicePreview?.textContent || voiceInput?.value || ''; },
     endVoice(text) {
       const { state } = view;
       const bookmark = voiceKey.getState(state);
       voiceInput = undefined;
+      voicePreview = undefined;
       if (!bookmark) return;
       const transaction = state.tr.setMeta(voiceKey, null).setSelection(bookmark.resolve(state.doc));
       if (text) {
