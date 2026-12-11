@@ -1,7 +1,7 @@
 import { createRepo, REPO, toBase64 } from '../lib/github.js';
 import { countWritten, shortDay, writingDay } from '../lib/writing.js';
 import { redeem } from '../lib/device.js';
-import { activityRecorder, activityTotals, importPublic, mergeActivity, synchronizeWriter } from '../lib/writer-sync.js';
+import { activityRecorder, activityTotals, importPublic, mergeActivity, readWriterNote, readWriterTrash, synchronizeWriter } from '../lib/writer-sync.js';
 import { bindWriterVoice, localVoiceCommand } from '../lib/writer-voice.js';
 
 const TOKEN = 'write:token';
@@ -80,7 +80,8 @@ function showCount() {
   $('day').textContent = shortDay(draft.day);
   $('continuing').textContent = draft.continued?.includes(today) ? ` · 续 ${shortDay(today)}` : '';
   const total = countWritten(editor.value).toLocaleString();
-  const written = activityTotals(mergeActivity(state.activity, localActivity, ledger.events))[section][today] ?? 0;
+  const written = (activityTotals(mergeActivity(state.activity, localActivity, ledger.events))[section][today] ?? 0)
+    + (state.voiceTotals?.[section]?.[today] ?? 0);
   $('count').textContent = `${total} · +${written.toLocaleString()}`;
 }
 
@@ -95,6 +96,7 @@ function previewImage(src) {
 function save() {
   draft.title = title.value;
   draft.body = editor.value;
+  draft.voice = editor.voice;
   const snapshot = structuredClone(draft);
   cached.set(snapshot.id, snapshot);
   saving = saving.catch(() => {}).then(() => transact('writer', 'readwrite', store => {
@@ -125,7 +127,7 @@ function typed(day, count) {
 function listNotes() {
   const list = $('notes');
   list.querySelectorAll('[data-private]').forEach(button => button.remove());
-  const local = [...cached.values()].filter(note => note.section === section && (note.body || note.title) &&
+  const local = [...cached.values()].filter(note => note.section === section && note.visibility !== 'trashed' && (note.body || note.title) &&
     !list.querySelector(`[data-target="${String(note.slug ?? '').replace(/[^0-9-]/g, '')}"]`));
   local.sort((left, right) => right.day.localeCompare(left.day));
   for (const note of local) {
@@ -143,7 +145,13 @@ async function publicNote(target) {
   const client = repo();
   const head = await client.head();
   const path = `${directory}/${target}/index.md`;
-  return importPublic(`public-${section}-${target}`, section, target, await client.read(path, head.commit));
+  const published = await importPublic('public-' + section + '-' + target, section, target, await client.read(path, head.commit));
+  const remote = await readWriterNote({ token: localStorage.getItem(TOKEN), existingKey: state.key }, published.id).catch(() => null);
+  if (!remote || remote.section !== section || remote.visibility === 'trashed') return published;
+  const { privateRevision, ...note } = remote;
+  state.bases = { ...state.bases, [note.id]: privateRevision };
+  await write('state', state);
+  return { ...note, slug: published.slug, originalHash: note.originalHash || published.originalHash };
 }
 
 async function restoreImages(note) {
@@ -158,11 +166,11 @@ async function showDraft(note) {
   draft = { ...fresh(), ...structuredClone(note) };
   await restoreImages(draft);
   title.value = draft.title;
-  if (editor) editor.load(draft.body);
+  if (editor) editor.load(draft.body, draft.voice);
   else {
     const { createPaperEditor } = await import('./paper-editor.js');
     editor = await createPaperEditor(document.querySelector('.paper-area'), {
-      initial: draft.body, onChange: changed, onTyped: typed, onFiles: addImages,
+      initial: draft.body, initialVoice: draft.voice, onChange: changed, onTyped: typed, onFiles: addImages,
       imageURL: previewImage, onRefused: () => setStatus('Images only', 'refused'),
     });
   }
@@ -225,24 +233,29 @@ async function prepare(note) {
     if (!blob) throw new Error('Missing image');
     assets[name] = toBase64(new Uint8Array(await blob.arrayBuffer()));
   }
-  return { ...note, assets };
+  return { ...note, assets, voice: editor.matchVoice(note.body, note.voice) };
 }
 
-async function sync() {
-  if (sending || opening) return;
-  const visibility = form.elements.visibility.value;
+async function sync(trash = false) {
+  if (sending || opening || !draft) return;
+  const visibility = trash ? 'trashed' : form.elements.visibility.value;
   const reason = $('reason').value.trim();
   if (visibility === 'sealed' && !reason) return;
   sending = true;
   $('confirm-sync').disabled = true;
   $('cancel-sync').disabled = true;
   $('sync-error').textContent = 'Syncing…';
+  const trashButton = $('trash-note');
+  if (trashButton) trashButton.disabled = true;
+  if (trash) setStatus('Saving…');
   try {
+    if (voice.active) await voice.finish();
+    if (trash && !title.value.trim() && !editor.value.trim()) { setStatus(); return; }
     await imageWork;
-    Object.assign(draft, { visibility, reason, day: $('writing-date').value });
+    Object.assign(draft, { visibility, reason, day: trash ? draft.day : $('writing-date').value });
     await save();
     const records = await transact('writer', 'readonly', store => store.getAll());
-    const local = records.filter(item => item?.id && (item.body || item.title || state.bases?.[item.id]));
+    const local = trash ? [draft] : records.filter(item => item?.id && (item.body || item.title || state.bases?.[item.id]));
     const events = mergeActivity(...records.filter(item => item?.events).map(item => item.events), ledger.events);
     const tokens = localStorage.getItem(TOKEN);
     const result = await synchronizeWriter({
@@ -258,7 +271,8 @@ async function sync() {
     });
     const id = result.conflicts[draft.id] ?? draft.id;
     if (cached.has(id) && id !== draft.id) await showDraft(cached.get(id));
-    else if (result.notes[id] && (result.notes[id].body !== draft.body || result.notes[id].title !== draft.title)) {
+    else if (result.notes[id] && (result.notes[id].body !== draft.body || result.notes[id].title !== draft.title ||
+      JSON.stringify(result.notes[id].voice ?? null) !== JSON.stringify(draft.voice))) {
       await showDraft(cached.get(id) ?? result.notes[id]);
     }
     await save();
@@ -270,14 +284,19 @@ async function sync() {
       page.classList.add('submitted');
     }
     const conflict = Object.keys(result.conflicts).length || Object.values(result.outcome).some(item => item.conflict);
-    setStatus(conflict ? 'Versions kept' : 'Synced', conflict ? 'refused' : 'done');
+    if (trash && !conflict && receipt?.visibility === 'trashed') location.assign('/write/?trash');
+    else setStatus(conflict ? 'Versions kept' : 'Synced', conflict ? 'refused' : 'done');
+    showCount();
   } catch (error) {
     const messages = { 401: 'The device needs to be unlocked again', 403: 'Writing permission unavailable', 404: 'Writing storage unavailable' };
-    $('sync-error').textContent = messages[error.status] ?? 'Could not sync';
+    const message = messages[error.status] ?? 'Could not sync';
+    if (trash) setStatus(message, 'refused');
+    else $('sync-error').textContent = message;
   } finally {
     sending = false;
     $('confirm-sync').disabled = false;
     $('cancel-sync').disabled = false;
+    if (trashButton) trashButton.disabled = false;
   }
 }
 
@@ -292,7 +311,7 @@ async function showSync() {
   if (voice.active) await voice.finish();
   if (sending || opening || dialog.open) return;
   $('writing-date').value = draft.day;
-  form.elements.visibility.value = draft.visibility ?? 'draft';
+  form.elements.visibility.value = draft.visibility === 'trashed' ? 'draft' : draft.visibility ?? 'draft';
   $('reason').value = draft.reason ?? '';
   $('sync-error').textContent = '';
   visibilityChanged();
@@ -311,6 +330,7 @@ document.addEventListener('click', event => {
 $('pick-image').addEventListener('click', () => $('image-file').click());
 $('image-file').addEventListener('change', event => { addImages(event.target.files); event.target.value = ''; });
 $('submit').addEventListener('click', showSync);
+$('trash-note')?.addEventListener('click', () => sync(true));
 $('cancel-sync').addEventListener('click', () => dialog.close());
 dialog.addEventListener('cancel', event => { if (sending) event.preventDefault(); });
 form.addEventListener('input', visibilityChanged);
@@ -355,6 +375,39 @@ $('forget').addEventListener('click', async () => {
   location.reload();
 });
 
+async function showTrash(target) {
+  page.dataset.state = 'trash';
+  const status = $('trash-status');
+  try {
+    const notes = await readWriterTrash({ token: localStorage.getItem(TOKEN), existingKey: state.key });
+    if (target) {
+      const note = notes.find(item => item.id === target);
+      if (!note) { status.textContent = 'Draft unavailable'; return; }
+      const { privateRevision, ...draftNote } = note;
+      state.bases = { ...state.bases, [note.id]: privateRevision };
+      await write('state', state);
+      await showDraft(draftNote);
+      page.dataset.state = 'ready';
+      return;
+    }
+    const links = notes.sort((a, b) => b.day.localeCompare(a.day)).map(note => {
+      const link = document.createElement('a');
+      link.href = '/write/?trash&open=' + encodeURIComponent(note.id);
+      link.textContent = [shortDay(note.day), note.title].filter(Boolean).join(' ');
+      return link;
+    });
+    $('trash-list').replaceChildren(...links);
+    status.textContent = links.length ? '' : 'Empty';
+  } catch (error) {
+    if ([401, 403].includes(error.status)) {
+      localStorage.removeItem(TOKEN);
+      document.documentElement.classList.remove('owner');
+      page.dataset.state = 'locked';
+      $('code').focus();
+    } else status.textContent = 'Could not load trash';
+  }
+}
+
 async function start() {
   page.dataset.state = 'loading';
   try {
@@ -362,7 +415,13 @@ async function start() {
     const all = await transact('writer', 'readonly', store => store.getAll());
     localActivity = mergeActivity(...all.filter(item => item?.events).map(item => item.events));
     for (const note of all.filter(note => note?.id)) cached.set(note.id, note);
+    const params = new URLSearchParams(location.search);
+    if (section === 'science' && params.has('trash')) {
+      await showTrash(params.get('open'));
+      return;
+    }
     let remembered = cached.get(await read('active:' + section));
+    if (remembered?.visibility === 'trashed') remembered = null;
     if (!remembered) {
       const previous = JSON.parse(localStorage.getItem(oldDraft) ?? 'null');
       if (previous?.body || previous?.title) {
@@ -373,7 +432,6 @@ async function start() {
     await showDraft(remembered ?? fresh());
     if (remembered) await save();
     page.dataset.state = 'ready';
-    const params = new URLSearchParams(location.search);
     history.replaceState(null, '', location.pathname);
     if (params.has('open')) await open(params.get('open'));
     else if (params.has('new')) await open(null);

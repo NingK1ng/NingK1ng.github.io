@@ -1,4 +1,5 @@
 import { base64Bytes, createRepo, freeFolder, GitHubError, splitFrontMatter, toBase64, withFrontMatter } from './github.js';
+import { countVoiceByDay, voiceSnapshot } from './voice-count.js';
 
 export const PRIVATE_REPO = 'NingK1ng/bai-relay';
 const branch = 'writer';
@@ -7,6 +8,7 @@ const decoder = new TextDecoder();
 const keyPath = 'key.json';
 const indexPath = 'index.json';
 const activityPath = 'data/typed-activity.json';
+const voicePath = 'data/voice-activity.json';
 const publicationPath = 'data/writer-publications.json';
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
 const slugPattern = /^\d{4}-\d{2}-\d{2}(?:-\d+)?$/;
@@ -73,24 +75,68 @@ export function normalizeNote(note) {
   const assets = Object.fromEntries(Object.entries(note.assets ?? {}).filter(([path, data]) =>
     attachmentPattern.test(path) && typeof data === 'string').sort(([left], [right]) => left.localeCompare(right)));
   const visibility = note.visibility === 'public' ? 'public' :
-    note.visibility === 'sealed' && note.section === 'fiction' && note.reason?.trim() ? 'sealed' : 'draft';
+    note.visibility === 'sealed' && note.section === 'fiction' && note.reason?.trim() ? 'sealed' :
+      note.visibility === 'trashed' && note.section === 'science' ? 'trashed' : 'draft';
+  const voice = voiceSnapshot(note.voice);
   return {
     id: note.id, section: note.section, day: note.day, title: note.title, body: note.body, visibility,
     reason: visibility === 'sealed' ? note.reason.trim() : '', continued, assets,
     slug: slugPattern.test(note.slug ?? '') ? note.slug : '',
     originalHash: /^[a-f0-9]{64}$/.test(note.originalHash ?? '') ? note.originalHash : '',
     aliases: [...new Set((note.aliases ?? []).filter(id => idPattern.test(id)))].sort(),
+    ...(voice && { voice }),
   };
 }
 
 export const noteHash = async (note) => digest(JSON.stringify(normalizeNote(note)));
+
+async function readEncryptedNote(repo, commit, key, id, revision) {
+  if (!idPattern.test(id)) throw new Error('Invalid draft ID');
+  const path = 'drafts/' + id + '.json';
+  const note = JSON.parse(await decrypt(key, path, await repo.read(path, commit)));
+  if (note.id !== id || await noteHash(note) !== revision) throw new Error('Invalid draft revision');
+  return note;
+}
+
+const wrappingKey = async (token) =>
+  importKey(await crypto.subtle.digest('SHA-256', encoder.encode('bai-writer-key-v1\n' + token)));
+
+async function readWriterNotes({ token, request, existingKey }, id) {
+  const repo = createRepo({ token, repo: PRIVATE_REPO, branch, ...(request && { fetch: request }) });
+  if ((await repo.call('GET', ''))?.private !== true) throw new GitHubError(403, 'Private writing storage unavailable');
+  const ref = await repo.call('GET', 'git/ref/heads/' + branch);
+  if (!ref) return [];
+  const commit = ref.object.sha;
+  const wrapped = await repo.read(keyPath, commit);
+  const encryptedIndex = await repo.read(indexPath, commit);
+  if (!encryptedIndex) return [];
+  let secret;
+  try { secret = await decrypt(await wrappingKey(token), keyPath, wrapped); }
+  catch (error) { if (!existingKey) throw error; secret = existingKey; }
+  const key = await importKey(base64Bytes(secret));
+  const { revisions } = JSON.parse(await decrypt(key, indexPath, encryptedIndex));
+  const entries = id ? Object.entries(revisions).filter(([key]) => key === id) : Object.entries(revisions);
+  return Promise.all(entries.map(async ([id, revision]) => ({
+    ...await readEncryptedNote(repo, commit, key, id, revision),
+    privateRevision: revision,
+  })));
+}
+
+export async function readWriterTrash(options) {
+  return (await readWriterNotes(options)).filter(note => note.section === 'science' && note.visibility === 'trashed');
+}
+
+export async function readWriterNote(options, id) {
+  const [note] = await readWriterNotes(options, id);
+  return note;
+}
 
 // The relay resets main independently. Only this branch receives encrypted drafts and activity.
 export async function syncPrivate({ token, request, notes = [], events = {}, existingKey }) {
   const repo = createRepo({ token, repo: PRIVATE_REPO, branch, ...(request && { fetch: request }) });
   if ((await repo.call('GET', ''))?.private !== true) throw new GitHubError(403, 'Private writing storage unavailable');
   await initializeBranch(repo);
-  const wrap = await importKey(await crypto.subtle.digest('SHA-256', encoder.encode(`bai-writer-key-v1\n${token}`)));
+  const wrap = await wrappingKey(token);
   const candidates = await Promise.all(notes.map(async (candidate) => {
     const note = normalizeNote(candidate);
     return { note, revision: await noteHash(note), base: candidate.base ?? '' };
@@ -146,13 +192,8 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
     if (text !== oldText) changes.push({ path: indexPath, content: await encrypt(key, indexPath, text) });
     if (needsWrap) changes.push({ path: keyPath, content: await encrypt(wrap, keyPath, secret) });
     const missing = Object.keys(revisions).filter(id => !Object.hasOwn(written, id));
-    const loaded = await Promise.all(missing.map(async (id) => {
-      if (!idPattern.test(id)) throw new Error('Invalid draft ID');
-      const path = `drafts/${id}.json`;
-      const value = JSON.parse(await decrypt(key, path, await repo.read(path, commit)));
-      if (value.id !== id || await noteHash(value) !== revisions[id]) throw new Error('Invalid draft revision');
-      return [id, value];
-    }));
+    const loaded = await Promise.all(missing.map(async id =>
+      [id, await readEncryptedNote(repo, commit, key, id, revisions[id])]));
     result = { key: secret, activity, revisions, notes: { ...Object.fromEntries(loaded), ...written }, conflicts, publishable };
     return changes;
   });
@@ -163,10 +204,13 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
 export async function syncPublic({ token, request, notes, events }) {
   const repo = createRepo({ token, ...(request && { fetch: request }) });
   let outcome = {};
+  let voiceTotals;
   const receipt = await repo.commit('Sync writing', async ({ commit }) => {
     const previous = await repo.read(publicationPath, commit);
     const map = previous ? JSON.parse(previous) : {};
     const oldCounts = await repo.read(activityPath, commit);
+    const oldVoice = await repo.read(voicePath, commit);
+    const voiceNotes = { ...JSON.parse(oldVoice ?? '{}').notes };
     const totals = activityTotals(events);
     const prior = oldCounts ? JSON.parse(oldCounts) : {};
     const counts = { from: prior.from ?? '2026-12-11' };
@@ -196,7 +240,11 @@ export async function syncPublic({ token, request, notes, events }) {
         slug = matches[0];
         legacySeal = Boolean(slug) && note.visibility === 'sealed';
       }
-      if (note.visibility === 'draft' && !old && !slug) continue;
+      const privateOnly = note.visibility === 'draft' || note.visibility === 'trashed';
+      if (privateOnly && !old && !slug) {
+        if (note.visibility === 'trashed') outcome[note.id] = { visibility: 'trashed' };
+        continue;
+      }
       if (slug && !slugPattern.test(slug)) throw new Error('Invalid published path');
       const parent = `content/${note.section}`;
       if (!folders[note.section]) folders[note.section] = await repo.list(parent, commit);
@@ -214,7 +262,7 @@ export async function syncPublic({ token, request, notes, events }) {
         outcome[note.id] = { conflict: true };
         continue;
       }
-      if (note.visibility === 'draft') {
+      if (privateOnly) {
         if (current) changes.push({ path, remove: true });
         for (const asset of old?.assets ?? []) {
           if (attachmentPattern.test(asset)) changes.push({ path: `${folder}/${asset}`, remove: true });
@@ -225,6 +273,9 @@ export async function syncPublic({ token, request, notes, events }) {
         const fields = { id: note.id, date: note.day, title: note.title, continued: note.continued, writer: 1 };
         if (sealed) fields.sealed = note.reason;
         else if (note.section === 'fiction') fields.source = 'web';
+        if (!sealed) {
+          fields.continued = [...new Set([...fields.continued, ...Object.keys(countVoiceByDay(note.voice)).filter(day => day > note.day)])].sort();
+        }
         const text = withFrontMatter(fields, sealed ? '' : note.body.replace(/\s+$/, '') + '\n');
         const assets = sealed ? [] : Object.keys(note.assets);
         const hash = await digest(text);
@@ -239,6 +290,9 @@ export async function syncPublic({ token, request, notes, events }) {
         }
         map[note.id] = { slug: target, hash, assets, assetHashes };
       }
+      const days = note.visibility === 'public' ? countVoiceByDay(note.voice) : {};
+      if (Object.keys(days).length) voiceNotes[note.id] = { section: note.section, days };
+      else delete voiceNotes[note.id];
       folders[note.section].push(target);
       outcome[note.id] = { slug: target, visibility: note.visibility };
     }
@@ -246,14 +300,24 @@ export async function syncPublic({ token, request, notes, events }) {
     if (next !== (previous?.trim() ?? '{}')) changes.push({ path: publicationPath, content: next + '\n' });
     const nextCounts = JSON.stringify(counts);
     if (nextCounts !== oldCounts?.trim()) changes.push({ path: activityPath, content: nextCounts + '\n' });
+    voiceTotals = { science: {}, fiction: {} };
+    for (const { section, days } of Object.values(voiceNotes)) {
+      for (const [day, count] of Object.entries(days)) {
+        voiceTotals[section][day] = (voiceTotals[section][day] ?? 0) + count;
+      }
+    }
+    const nextVoice = JSON.stringify({ notes: voiceNotes, ...voiceTotals });
+    if ((oldVoice || Object.keys(voiceNotes).length) && nextVoice !== oldVoice?.trim()) {
+      changes.push({ path: voicePath, content: nextVoice + '\n' });
+    }
     return changes;
   });
-  return { receipt, outcome };
+  return { receipt, outcome, voiceTotals };
 }
 
 export function writerMetadata(note) {
-  const { day, visibility, reason, continued, slug, originalHash } = note;
-  return { day, visibility, reason, continued, slug, originalHash };
+  const { day, visibility, reason, continued, slug, originalHash, voice } = note;
+  return { day, visibility, reason, continued, slug, originalHash, voice: voice ?? null };
 }
 
 export function activityRecorder() {
@@ -286,10 +350,12 @@ export async function synchronizeWriter({ token, request, state, notes, events, 
     next.bases[id] = result.revisions[id];
     next.metadata[id] = writerMetadata(note);
   }
+  next.voiceTotals = state.voiceTotals;
   await persist(next);
   const publication = await syncPublic({
     token, request, notes: Object.values(result.publishable), events: result.activity,
   });
+  await persist({ ...next, voiceTotals: publication.voiceTotals });
   return { ...publication, conflicts: result.conflicts, failures: [...failures], notes: result.notes };
 }
 

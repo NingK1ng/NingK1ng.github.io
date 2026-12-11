@@ -3,6 +3,7 @@ import { codeMirror } from '@milkdown/crepe/feature/code-mirror';
 import { latex } from '@milkdown/crepe/feature/latex';
 import { editorViewCtx, editorViewOptionsCtx, parserCtx } from '@milkdown/kit/core';
 import { Slice } from '@milkdown/kit/prose/model';
+import { closeHistory } from '@milkdown/kit/prose/history';
 import { Plugin, PluginKey, Selection } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { replaceAll, $prose } from '@milkdown/kit/utils';
@@ -10,13 +11,15 @@ import '@milkdown/crepe/theme/common/prosemirror.css';
 import '@milkdown/crepe/theme/common/code-mirror.css';
 import '@milkdown/crepe/theme/common/latex.css';
 import { observeTypedInput } from '../lib/typed-input.js';
+import { writingDay } from '../lib/writing.js';
+import { captureVoice, matchVoiceToDocument, restoreVoice, tagDictation, voiceOriginEdits, voiceOriginMark } from './voice-origin.js';
 
 const GAP = 24;
 const A4 = 297 / 210;
 const MIN_SPREAD_WIDTH = 980;
 const MAX_PAGE_WIDTH = 790;
 
-export async function createPaperEditor(area, { initial, onChange, onTyped, onFiles, imageURL, onRefused, desktop = false }) {
+export async function createPaperEditor(area, { initial, initialVoice, onChange, onTyped, onFiles, imageURL, onRefused, desktop = false }) {
   const viewport = area.querySelector('.paper-viewport');
   const track = area.querySelector('.paper-track');
   const frames = area.querySelector('.paper-frames');
@@ -37,6 +40,7 @@ export async function createPaperEditor(area, { initial, onChange, onTyped, onFi
   let revealCaret = false;
   let voiceInput;
   let voicePreview;
+  let voiceDay;
   const voiceKey = new PluginKey('voiceInput');
 
   function schedule(follow = false) {
@@ -149,6 +153,8 @@ export async function createPaperEditor(area, { initial, onChange, onTyped, onFi
         },
       }));
     })
+    .use(voiceOriginMark)
+    .use(voiceOriginEdits)
     .use($prose(() => new Plugin({
       key: voiceKey,
       state: {
@@ -185,6 +191,15 @@ export async function createPaperEditor(area, { initial, onChange, onTyped, onFi
     })));
   await crepe.create();
   view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
+  const parse = value => crepe.editor.action(ctx => ctx.get(parserCtx)(value));
+  function applyVoice(voice) {
+    if (!voice) return;
+    const tr = restoreVoice(view.state, voice);
+    if (tr.docChanged) view.dispatch(tr);
+  }
+  replacing = true;
+  applyVoice(initialVoice);
+  replacing = false;
 
   const resetTyping = onTyped ? observeTypedInput(root, onTyped, () => {
     const position = view.state.selection.$from;
@@ -202,12 +217,15 @@ export async function createPaperEditor(area, { initial, onChange, onTyped, onFi
 
   return {
     get value() { return markdown; },
-    load(value) {
+    get voice() { return captureVoice(view.state.doc); },
+    matchVoice(value, voice) { return voice ? matchVoiceToDocument(parse(value), voice) : null; },
+    load(value, voice) {
       resetTyping();
       replacing = true;
       try {
         crepe.editor.action(replaceAll(value, true));
         markdown = value;
+        applyVoice(voice);
         viewport.scrollLeft = 0;
       } finally {
         replacing = false;
@@ -234,6 +252,7 @@ export async function createPaperEditor(area, { initial, onChange, onTyped, onFi
       holder.append(voicePreview, voiceInput);
       const { state } = view;
       view.dispatch(state.tr.setMeta(voiceKey, state.selection.getBookmark()).setMeta('addToHistory', false));
+      voiceDay = writingDay(Date.now());
       voiceInput.focus();
       holder.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       return true;
@@ -255,14 +274,16 @@ export async function createPaperEditor(area, { initial, onChange, onTyped, onFi
         // TypeWhisper returns Markdown. Parse the transcript only, so the
         // rest of the article keeps its structure and its undo history.
         let parsed;
-        try { parsed = crepe.editor.action(ctx => ctx.get(parserCtx)(text)); }
+        try { parsed = parse(text); }
         catch { parsed = null; }
         if (parsed) transaction.replaceSelection(Slice.maxOpen(parsed.content, false));
         else transaction.insertText(text);
+        tagDictation(transaction, voiceDay);
       } else {
         transaction.setMeta('addToHistory', false);
       }
-      view.dispatch(transaction.scrollIntoView());
+      view.dispatch((text ? closeHistory(transaction) : transaction).scrollIntoView());
+      if (text) view.dispatch(closeHistory(view.state.tr));
       if (document.hasFocus()) view.focus();
     },
     focus() { view.focus(); },

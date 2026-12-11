@@ -2,6 +2,7 @@
 import 'katex/dist/katex.min.css';
 import '../styles/paper-editor.css';
 import Base from '../layouts/Base.astro';
+import TrashIcon from './TrashIcon.astro';
 import { dayOf } from '../lib/writing.js';
 import { displayTitle } from '../lib/entries.js';
 import { getCollection } from 'astro:content';
@@ -32,6 +33,12 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
       </div>
     </form>
 
+    {section === 'science' && <section class="trash" aria-label="Trash">
+      <a class="trash-back" href="/science/" aria-label="Back to Science">←</a>
+      <div id="trash-list"></div>
+      <p class="caption" id="trash-status" role="status"></p>
+    </section>}
+
     <div class="desk">
       <div class="bar" lang="en">
         <div class="where">
@@ -44,6 +51,7 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
           </div></details>
           <button type="button" id="pick-image" class="quiet">Image</button>
           <button type="button" id="voice" class="voice-button" aria-label="Dictate with TypeWhisper" data-stop-label="Stop dictation" aria-pressed="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.8" width="6" height="11.6" rx="3"/><path d="M5.8 10.8v.7a6.2 6.2 0 0 0 12.4 0v-.7M12 17.7v3.5m-3 0h6"/></svg></button>
+          {section === 'science' && <button type="button" id="trash-note" class="voice-button" aria-label="Move to trash" title="Move to trash"><TrashIcon /></button>}
           <input type="file" id="image-file" accept="image/*" multiple hidden />
           <span id="status" class="caption" role="status"></span>
           <a id="view" class="caption view" href={`/${section}/`}>View</a>
@@ -87,7 +95,13 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
 
 <style>
   .write { min-height: 60vh; }
-  .gate, .desk { display: none; }
+  .gate, .desk, .trash { display: none; }
+  .write[data-state="trash"] .trash { display: block; width: min(100%, 34rem); margin: 0 auto; animation: rise .25s var(--ease) both; }
+  .trash-back { display: inline-block; padding: 6px; color: var(--soft); margin-bottom: 12px; }
+  #trash-list { display: grid; }
+  #trash-list :global(a) { padding: 10px 6px; border-bottom: 1px solid var(--line); }
+  #trash-list :global(a:hover) { color: var(--seal); }
+  #trash-status { color: var(--soft); }
   .write[data-state="locked"] .gate { display: block; max-width: 30rem; animation: rise .6s var(--ease) both; }
   .write[data-state="ready"] .desk { display: block; animation: rise .6s var(--ease) both; }
   .gate p { margin: 0 0 14px; }

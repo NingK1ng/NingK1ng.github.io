@@ -1,6 +1,7 @@
 ---
 import Base from '../../layouts/Base.astro';
 import EntryList from '../../components/EntryList.astro';
+import TrashIcon from '../../components/TrashIcon.astro';
 import { science } from '../../lib/entries.js';
 
 const { entries } = await science();
@@ -8,4 +9,14 @@ const { entries } = await science();
 <Base title="Science" section="science">
   <h1 class="visually-hidden">Science</h1>
   <EntryList entries={entries} />
+  <a class="science-trash" href="/write/?trash" aria-label="Trash"><TrashIcon /></a>
 </Base>
+
+<style>
+  .science-trash {
+    position: fixed; bottom: max(16px, env(safe-area-inset-bottom));
+    right: max(16px, env(safe-area-inset-right)); display: grid; place-items: center;
+    width: 36px; height: 36px; color: var(--soft); border-radius: 6px;
+  }
+  .science-trash:hover, .science-trash:focus-visible { color: var(--ink); background: var(--empty); }
+</style>

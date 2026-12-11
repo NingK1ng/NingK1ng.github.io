@@ -4,6 +4,7 @@ import Heatmap from '../components/Heatmap.astro';
 import UpdateLog from '../components/UpdateLog.astro';
 import fictionActivity from '../../data/fiction-activity.json';
 import typed from '../../data/typed-activity.json';
+import voice from '../../data/voice-activity.json';
 import { science, fiction } from '../lib/entries.js';
 import { writingDay } from '../lib/writing.js';
 
@@ -21,6 +22,12 @@ const fictionCounts: Record<string, number> = {
 };
 for (const [day, count] of Object.entries(fic.webCounts)) {
   if (day < typed.from) fictionCounts[day] = (fictionCounts[day] ?? 0) + count;
+}
+
+for (const [total, speech] of [[scienceCounts, voice.science], [fictionCounts, voice.fiction]] as const) {
+  for (const [day, count] of Object.entries(speech) as [string, number][]) {
+    total[day] = (total[day] ?? 0) + count;
+  }
 }
 
 const ranges = { month: '1 month', half: '6 months', year: '1 year' };
