@@ -70,7 +70,8 @@ main { padding-bottom: 120px; }
 a:hover .draw, a:focus-visible .draw, .draw:hover { background-size: 100% 1px; }
 
 /* ---- Home: two heatmaps ---- */
-.activity { position: relative; margin-bottom: 88px; }
+.site:has(+ main > .activity) { padding-block: 24px 28px; }
+.activity { position: relative; margin-bottom: 32px; }
 .range-toggle {
   position: absolute; right: 0; top: 0; z-index: 1;
   font: 12px/18px var(--sans); letter-spacing: .06em; color: var(--faint); transition: color .25s ease;
@@ -78,12 +79,12 @@ a:hover .draw, a:focus-visible .draw, .draw:hover { background-size: 100% 1px; }
 .range-toggle:hover, .range-toggle:focus-visible { color: var(--ink); outline: none; }
 .range-toggle span { display: inline-block; transition: opacity .225s ease, transform .375s var(--ease); }
 .range-toggle.turning span { opacity: 0; transform: translateY(-4px); }
-.maps { display: grid; grid-template-columns: 1fr; row-gap: 40px; column-gap: 32px; }
+.maps { display: grid; grid-template-columns: 1fr; row-gap: 28px; column-gap: 32px; }
 .activity[data-range="month"] .maps, .activity[data-range="half"] .maps { grid-template-columns: 1fr 1fr; }
 
 .heatmap { min-width: 0; margin: 0; }
 .heatmap > .caption { display: block; height: 18px; line-height: 18px; }
-.today { margin: 6px 0 18px; display: flex; align-items: baseline; gap: 10px; }
+.today { margin: 4px 0 12px; display: flex; align-items: baseline; gap: 10px; }
 .today .n { font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
 .today .caption { color: var(--faint); }
 .hm { display: none; --gap: 3px; --stagger: 9ms; }
@@ -193,9 +194,10 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 @media (max-width: 600px) {
   body { font-size: 16px; }
   .site { padding-top: 30px; padding-bottom: 56px; }
+  .site:has(+ main > .activity) { padding-block: 16px 32px; }
   .motto { position: absolute; left: 0; top: calc(100% + 6px); font-size: 13px; }
   .site nav { gap: 22px; font-size: 16px; }
-  .maps { row-gap: 32px; column-gap: 16px; }
+  .maps { row-gap: 24px; column-gap: 16px; }
   .activity[data-range="half"] .maps { grid-template-columns: 1fr; }
   .hm { --gap: 1.5px; }
   .hm[data-span="month"] { --gap: 4px; max-width: none; }
@@ -203,7 +205,7 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
   .hm[data-span="half"] { --gap: 2px; }
   .hm[data-span="month"] .c { border-radius: 18%; }
   .hm-months { font-size: 10px; }
-  .activity { margin-bottom: 64px; }
+  .activity { margin-bottom: 24px; }
   .post h1 { font-size: 23px; }
 }
 @media (prefers-reduced-motion: reduce) {

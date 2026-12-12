@@ -119,9 +119,13 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
   #submit:disabled, .gate button:disabled { opacity: .4; cursor: progress; }
 
   /* The header sits close above the desk; the gap below it on other pages is for reading. */
-  :global(body.wide .site) { padding-bottom: 28px; }
+  :global(body.wide .site) { padding-block: 24px 12px; }
+  @media (max-width: 600px) {
+    /* On phones the name can reveal a line underneath it. */
+    :global(body.wide .site) { padding-block: 16px 28px; }
+  }
   /* The bar spans the sheets on screen, one or two, so its two ends line up with the paper. */
-  .bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: var(--span, 100%); max-width: 100%; margin: 0 auto 14px; min-height: 34px; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; width: var(--span, 100%); max-width: 100%; margin: 0 auto 8px; min-height: 34px; }
   .where { display: flex; align-items: baseline; gap: 14px; min-width: 0; }
   .count { color: var(--faint); font-variant-numeric: tabular-nums; }
   .actions { display: flex; align-items: center; gap: 2px; }
