@@ -70,12 +70,12 @@ main { padding-bottom: 120px; }
 .fiction-motto {
   position: absolute; top: 100%; right: 0; width: max-content; padding-top: 20px;
   font-family: var(--cjk), serif; line-height: 1.85; letter-spacing: .025em;
-  visibility: hidden; opacity: 0; clip-path: inset(0 0 100%); transform: translateY(-7px);
+  pointer-events: none; visibility: hidden; opacity: 0; clip-path: inset(0 0 100%); transform: translateY(-7px);
   transition: opacity .14s ease, transform .19s ease, clip-path .2s ease, visibility 0s .2s;
 }
 /* Fit the shorter headers without moving the calendar or the writing tools. */
 .site:has(+ main > .activity) .fiction-motto { padding-top: 4px; line-height: 1.5; }
-.wide .fiction-motto { padding-top: 10px; line-height: 1.5; pointer-events: none; }
+.wide .fiction-motto { padding-top: 10px; line-height: 1.5; }
 .fiction-nav .dot { transition: transform .22s var(--ease); }
 .fiction-nav.open .dot { transform: scaleX(1.32); }
 .fiction-nav.open .fiction-motto {
@@ -85,7 +85,7 @@ main { padding-bottom: 120px; }
 }
 @media (min-width: 601px) {
   /* The desk is close to the header. Tuck its marker under the label while the line is visible. */
-  .wide .fiction-motto { padding-top: 0; line-height: 1.5; }
+  .wide .fiction-motto { padding-top: 0; }
   .wide .site nav .dot { transition: translate .18s var(--ease) .14s, transform .22s var(--ease); }
   .wide .site nav:has(.fiction-nav.open) .dot { translate: 0 -9px; transition-delay: 0s; }
 }

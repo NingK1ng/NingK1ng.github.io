@@ -55,16 +55,17 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
       const fictionNav = document.querySelector('.fiction-nav');
       const fictionLink = fictionNav.querySelector('a');
       const hideMotto = () => fictionNav.classList.remove('open');
-      fictionNav.addEventListener('pointerenter', (event) => {
+      fictionLink.addEventListener('pointerenter', (event) => {
         if (event.pointerType !== 'touch') fictionNav.classList.add('open');
       });
-      fictionNav.addEventListener('pointerleave', (event) => {
-        if (event.pointerType !== 'touch' && !fictionLink.matches(':focus-visible')) hideMotto();
+      fictionLink.addEventListener('pointerleave', (event) => {
+        if (event.pointerType !== 'touch') hideMotto();
       });
       fictionLink.addEventListener('focus', () => {
         if (fictionLink.matches(':focus-visible')) fictionNav.classList.add('open');
       });
       fictionLink.addEventListener('blur', hideMotto);
+      window.addEventListener('pagehide', hideMotto);
       fictionLink.addEventListener('click', (event) => {
         if (location.pathname === '/fiction/' && matchMedia('(hover: none)').matches && event.detail) {
           event.preventDefault();
@@ -72,7 +73,7 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
         }
       });
       document.addEventListener('pointerdown', (event) => {
-        if (!fictionNav.contains(event.target)) hideMotto();
+        if (!fictionLink.contains(event.target)) hideMotto();
       });
       document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') hideMotto();
