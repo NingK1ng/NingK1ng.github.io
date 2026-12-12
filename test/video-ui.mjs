@@ -61,14 +61,37 @@ try {
     await page.locator('#videos video').waitFor();
     assert.equal(await page.locator('#count').textContent(), count);
     const player = page.locator('#videos video').first();
+    const speed = page.getByRole('combobox', { name: '播放速度', includeHidden: true }).first();
+    assert.equal(await speed.isVisible(), false);
     assert.equal(await player.evaluate(v => !v.controls && v.paused && v.poster.startsWith('blob:')), true);
     await page.locator('.video-start').press('Enter');
     await page.waitForFunction(() => {
       const v = document.querySelector('#videos video');
       return v.controls && !v.paused && v.currentTime > .05;
     });
+    assert.equal(await speed.isVisible(), true);
+    assert.equal(await speed.inputValue(), '1');
+    const rates = ['0.5', '0.75', '1', '1.25', '1.5', '1.75'];
+    assert.deepEqual(await speed.locator('option').allTextContents(), rates.map(r => r + '×'));
+    for (const rate of rates) {
+      await speed.selectOption(rate);
+      assert.deepEqual(await player.evaluate(v => [v.playbackRate, v.paused]), [Number(rate), false]);
+    }
     await player.evaluate(v => { v.pause(); v.currentTime = 2; });
     await page.waitForFunction(() => document.querySelector('#videos video').currentTime >= 2);
+    assert.equal(await player.evaluate(v => v.playbackRate), 1.75);
+    // Changes made by native controls must be reflected without adding a menu item.
+    await player.evaluate(v => { v.playbackRate = 2; });
+    await page.waitForFunction(() => document.querySelector('.video-speed').value === '2');
+    await speed.selectOption('1.25');
+    assert.equal(await speed.locator('option').count(), 6);
+    assert.deepEqual(await player.evaluate(v => [v.paused, v.currentTime, v.playbackRate]), [true, 2, 1.25]);
+    await player.evaluate(v => { v.currentTime = v.duration - .15; return v.play(); });
+    await page.locator('.video-start').waitFor();
+    assert.equal(await speed.isVisible(), false);
+    await page.locator('.video-start').click();
+    await page.waitForFunction(() => !document.querySelector('#videos video').paused);
+    assert.equal(await player.evaluate(v => v.playbackRate), 1.25);
     await page.reload();
     await page.locator('#videos video').waitFor();
     assert.equal(await page.locator('#title').inputValue(), '测试1');

@@ -62,6 +62,30 @@
 }
 .video-frame .video-retry { position: absolute; inset: 0; width: 100%; height: 100%; }
 .video-frame .video-retry svg { width: 24px; height: 24px; }
+.video-frame .video-speed {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  box-sizing: border-box;
+  appearance: none;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  height: 36px;
+  padding: 0 21px 0 9px;
+  color-scheme: dark;
+  color: white;
+  background: rgb(10 10 10 / 56%) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='white' stroke-width='1.2'/%3E%3C/svg%3E") right 8px center / 9px 6px no-repeat;
+  font: 13px/1 var(--sans, system-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: pointer;
+  transition: opacity .2s ease;
+}
+.video-speed[data-idle]:not(:focus, :hover) {
+  opacity: 0;
+  pointer-events: none;
+}
 .video-edit {
   display: flex;
   position: absolute;
@@ -80,8 +104,9 @@
 }
 @media (pointer: coarse) {
   .video-edit button { width: 44px; height: 44px; }
+  .video-frame .video-speed { height: 44px; font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .video-start svg, .video-edit { transition: none; }
+  .video-start svg, .video-edit, .video-frame .video-speed { transition: none; }
   .video-start:hover svg { transform: none; }
 }
