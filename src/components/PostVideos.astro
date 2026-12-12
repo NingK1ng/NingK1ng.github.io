@@ -1,0 +1,19 @@
+---
+import { videoSource } from '../lib/video-storage.js';
+import '../styles/video.css';
+
+const videos = (Astro.props.videos ?? []).map(videoSource).filter(Boolean);
+---
+{videos.length > 0 && (
+  <div class="post-videos">
+    {videos.map(({src, poster}) => (
+      <div class="video-frame">
+        <video src={src} poster={poster} controls playsinline preload="none" aria-label="视频"></video>
+      </div>
+    ))}
+  </div>
+)}
+<script>
+  import { enhanceVideos } from '../lib/video-player.js';
+  enhanceVideos(document);
+</script>

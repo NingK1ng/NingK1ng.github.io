@@ -6,6 +6,13 @@ import { z } from 'astro/zod';
 const byFolder = ({ entry }: { entry: string }) => entry.split('/')[0];
 const day = z.union([z.string(), z.date()]).transform((value) => (typeof value === 'string' ? value : value.toISOString().slice(0, 10)));
 
+const videos = z.array(z.object({
+  provider: z.literal('github-pages'),
+  project: z.string().regex(/^blog-videos-[0-9]{2,3}$/),
+  id: z.string().regex(/^[0-9a-f]{64}$/),
+  size: z.number().int().positive(),
+})).optional();
+
 const science = defineCollection({
   loader: glob({ pattern: '*/index.md', base: './content/science', generateId: byFolder }),
   schema: z.object({
@@ -14,6 +21,7 @@ const science = defineCollection({
     title: z.string().optional(),
     continued: z.array(day).optional(),
     writer: z.number().optional(),
+    videos,
   }),
 });
 
@@ -28,6 +36,7 @@ const fiction = defineCollection({
     continued: z.array(day).optional(),
     modified: z.number().optional(),
     writer: z.number().optional(),
+    videos,
     sealed: z.string().optional(),
     prompt: z.string().optional(),
   }),

@@ -106,12 +106,25 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     updateNavigation();
   }
 
+  // Accept a dropped MP4 on the sheet margins and the attachment area too.
+  // The editor itself handles drops at the cursor and consumes the event.
+  function outsideEditor(event) {
+    if (event.defaultPrevented || !view || root.contains(event.target)) return;
+    takeFiles(view, event.dataTransfer?.files ?? event.clipboardData?.files, event);
+  }
+  area.addEventListener('dragover', event => {
+    if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+  });
+  area.addEventListener('drop', outsideEditor);
+  area.addEventListener('paste', outsideEditor);
+
   const crepe = new CrepeBuilder({ root, defaultValue: initial })
     .addFeature(codeMirror, { previewOnlyByDefault: true });
 
   const takeFiles = (editorView, files, event, drop = false) => {
-    const images = [...(files ?? [])].filter((file) => file.type.startsWith('image/'));
-    if (!images.length) return false;
+    const media = [...(files ?? [])].filter(file =>
+      file.type.startsWith('image/') || file.type.startsWith('video/') || /\.mp4$/i.test(file.name));
+    if (!media.length) return false;
     event.preventDefault();
     if (drop) {
       const target = editorView.posAtCoords({ left: event.clientX, top: event.clientY });
@@ -119,7 +132,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
         Selection.near(editorView.state.doc.resolve(target.pos)),
       ));
     }
-    onFiles(images);
+    onFiles(media);
     return true;
   };
 

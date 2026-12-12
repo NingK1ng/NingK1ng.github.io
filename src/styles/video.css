@@ -1,0 +1,87 @@
+.post-videos, .editor-videos {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+  margin: 2em auto 0;
+}
+.post-videos:empty, .editor-videos:empty { display: none; }
+.editor-videos { max-width: var(--paper-width, 790px); margin-top: 24px; }
+
+.video-frame {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #090a0b;
+  color: #fff;
+  line-height: 0;
+}
+.video-frame video {
+  display: block;
+  width: 100%;
+  max-height: 78vh;
+  max-height: 78svh;
+  aspect-ratio: auto 16 / 9;
+  object-fit: contain;
+}
+.video-frame video:fullscreen { max-height: none; }
+.video-frame button {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  border: none;
+  touch-action: manipulation;
+}
+.video-frame [hidden] { display: none; }
+.video-frame :focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.video-frame .video-start {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at center, rgb(0 0 0 / 24%), transparent 64px);
+}
+.video-start svg {
+  display: block;
+  width: clamp(34px, 6vw, 44px);
+  height: auto;
+  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 65%));
+  transition: transform .28s var(--ease, ease);
+}
+@media (hover: hover) {
+  .video-start:hover svg { transform: scale(1.075); }
+}
+.video-frame[data-waiting], .video-frame[data-unavailable] {
+  aspect-ratio: 16 / 9;
+  background: var(--empty, #eeefeb);
+  color: var(--soft, #6f746c);
+}
+.video-frame .video-retry { position: absolute; inset: 0; width: 100%; height: 100%; }
+.video-frame .video-retry svg { width: 24px; height: 24px; }
+.video-edit {
+  display: flex;
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  color: white;
+  border-radius: 4px;
+  background: rgb(10 10 10 / 56%);
+  transition: opacity .2s ease;
+}
+.video-edit button { width: 36px; height: 36px; }
+.video-edit svg { width: 17px; height: 17px; }
+.video-edit button:hover { color: white; background: rgb(255 255 255 / 17%); }
+@media (hover: hover) and (pointer: fine) {
+  .video-frame:not(:hover, :focus-within, [data-unavailable]) .video-edit { opacity: 0; }
+}
+@media (pointer: coarse) {
+  .video-edit button { width: 44px; height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .video-start svg, .video-edit { transition: none; }
+  .video-start:hover svg { transform: none; }
+}

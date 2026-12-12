@@ -169,3 +169,41 @@ test('a remote change to visibility alone must be applied and retained locally',
   assert.equal(saved.metadata[note.id].visibility,'draft');
   assert.equal(saved.metadata[note.id].day,'2026-12-10');
 });
+
+test('video sharing, cross-device pending edits and last-reference withdrawal preserve body and privacy', async()=>{
+  const {request:mock, publicFiles} = repositories();
+  const retirements=[];
+  const video={id:'a'.repeat(64),size:100};
+  const request=async(url,options)=>{
+    if(url.endsWith('/dispatches')) {
+      retirements.push(JSON.parse(options.body).client_payload.retire);
+      return {status:204,ok:true};
+    }
+    if(options.method==='HEAD')return {status:200,ok:true};
+    if(url.includes('blog-videos-'))return {status:200,ok:true,json:()=>({tree:[
+      {path:video.id+'.mp4',type:'blob',size:100},{path:video.id+'.jpg',type:'blob',size:9}]})};
+    return mock(url,options);
+  };
+  const upload=(notes,primaryId)=>syncPublic({token:'fixture',request,notes,primaryId,events:{}});
+  const a={...note,videos:[video]},b={...note,id:'fixture2',day:'2026-12-12',videos:[video]};
+  await upload([a,b],b.id);
+  assert.ok(!publicFiles.has(paths.article));
+  await upload([a],a.id);
+  assert.ok(publicFiles.get(paths.article).includes(video.id));
+  await upload([{...a,visibility:'trashed'}],a.id);
+  assert.ok(!publicFiles.has(paths.article));
+  assert.deepEqual(retirements,[]);
+  await upload([{...b,videos:[]}],b.id);
+  assert.deepEqual(retirements,[[video.id]]);
+  assert.ok(![...publicFiles.values()].join('').includes(video.id));
+});
+
+test('syncing another draft does not overwrite a locally protected video edit',async()=>{
+  const {request}=repositories();
+  const prior=await syncPrivate({token:'fixture',request,notes:[note],events:{}});
+  let saved,applied;
+  await synchronizeWriter({token:'fixture',request,state:{key:prior.key},notes:[],events:{},protectedIds:[note.id],
+    apply:async received=>{applied=received;return []},persist:async value=>{saved=value}});
+  assert.deepEqual(applied,[]);
+  assert.equal(saved.bases[note.id],undefined);
+});

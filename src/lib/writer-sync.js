@@ -1,4 +1,5 @@
 import { base64Bytes, createRepo, freeFolder, GitHubError, splitFrontMatter, toBase64, withFrontMatter } from './github.js';
+import { createVideoPublisher, normalizeVideos, retireVideos, videoSource } from './video-storage.js';
 import { countVoiceByDay, voiceSnapshot } from './voice-count.js';
 
 export const PRIVATE_REPO = 'NingK1ng/bai-relay';
@@ -90,6 +91,7 @@ export function normalizeNote(note) {
     note.visibility === 'sealed' && note.section === 'fiction' && note.reason?.trim() ? 'sealed' :
       note.visibility === 'trashed' && note.section === 'science' ? 'trashed' : 'draft';
   const voice = voiceSnapshot(note.voice);
+  const videos = normalizeVideos(note.videos);
   return {
     id: note.id, section: note.section, day: note.day, title: note.title, body: note.body, visibility,
     reason: visibility === 'sealed' ? note.reason.trim() : '', continued, assets,
@@ -97,6 +99,7 @@ export function normalizeNote(note) {
     originalHash: /^[a-f0-9]{64}$/.test(note.originalHash ?? '') ? note.originalHash : '',
     aliases: [...new Set((note.aliases ?? []).filter(id => idPattern.test(id)))].sort(),
     ...(voice && { voice }),
+    ...(videos.length && { videos }),
   };
 }
 
@@ -226,11 +229,13 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
 }
 
 // Explicit projection. Private drafts and their attachments never become blobs in the public repo.
-export async function syncPublic({ token, request, notes, events }) {
+export async function syncPublic({ token, request, notes, events, loadVideo, primaryId }) {
+  const publishVideos = createVideoPublisher({ token, request, loadVideo });
   checkIdentities(notes);
   const repo = createRepo({ token, ...(request && { fetch: request }) });
   let outcome = {};
   let voiceTotals;
+  let withdrawn;
   const receipt = await repo.commit('Sync writing', async ({ commit }) => {
     const previous = await repo.read(publicationPath, commit);
     const map = previous ? JSON.parse(previous) : {};
@@ -249,6 +254,7 @@ export async function syncPublic({ token, request, notes, events }) {
     }
     const changes = [];
     outcome = {};
+    withdrawn = new Set();
     const folders = {};
     const assigned = new Set();
     // A withdrawn article still owns its permalink if it is restored later.
@@ -302,6 +308,15 @@ export async function syncPublic({ token, request, notes, events }) {
         outcome[note.id] = { conflict: true };
         continue;
       }
+      const priorVideos = current ? splitFrontMatter(current).fields.videos ?? [] : [];
+      const nextVideos = note.visibility === 'public' ? note.videos ?? [] : [];
+      // A failed upload on a different device may have synced only its draft.
+      // Publishing a different note must not send or withdraw its attachments.
+      if (primaryId && note.id !== primaryId &&
+          JSON.stringify(normalizeVideos(priorVideos)) !== JSON.stringify(nextVideos)) continue;
+      for (const oldVideo of priorVideos) {
+        if (videoSource(oldVideo) && !nextVideos.some(v => v.id === oldVideo.id)) withdrawn.add(oldVideo.id);
+      }
       if (privateOnly) {
         if (current) changes.push({ path, remove: true });
         for (const asset of old?.assets ?? []) {
@@ -314,6 +329,8 @@ export async function syncPublic({ token, request, notes, events }) {
         if (sealed) fields.sealed = note.reason;
         else if (note.section === 'fiction') fields.source = 'web';
         if (!sealed) {
+          // Only publish after checking private revisions, visibility and the public article hash.
+          if (note.videos?.length) fields.videos = await publishVideos(note, priorVideos);
           fields.continued = [...new Set([...fields.continued, ...Object.keys(countVoiceByDay(note.voice)).filter(day => day > note.day)])].sort();
         }
         const text = withFrontMatter(fields, sealed ? '' : note.body.replace(/\s+$/, '') + '\n');
@@ -328,7 +345,8 @@ export async function syncPublic({ token, request, notes, events }) {
         for (const asset of assets) {
           if (old?.assetHashes?.[asset] !== assetHashes[asset]) changes.push({ path: `${folder}/${asset}`, content: base64Bytes(note.assets[asset]) });
         }
-        map[note.id] = { slug: target, hash, assets, assetHashes };
+        map[note.id] = { slug: target, hash, assets, assetHashes,
+          ...(fields.videos?.length && { videoIds: fields.videos.map(video => video.id) }) };
       }
       const days = note.visibility === 'public' ? countVoiceByDay(note.voice) : {};
       if (Object.keys(days).length) voiceNotes[note.id] = { section: note.section, days };
@@ -336,6 +354,7 @@ export async function syncPublic({ token, request, notes, events }) {
       folders[note.section].push(target);
       outcome[note.id] = { slug: target, visibility: note.visibility };
     }
+    for (const row of Object.values(map)) for (const id of row?.videoIds ?? []) withdrawn.delete(id);
     const next = JSON.stringify(map);
     if (next !== (previous?.trim() ?? '{}')) changes.push({ path: publicationPath, content: next + '\n' });
     const nextCounts = JSON.stringify(counts);
@@ -352,12 +371,13 @@ export async function syncPublic({ token, request, notes, events }) {
     }
     return changes;
   });
+  if (withdrawn?.size) await retireVideos([...withdrawn], { token, request });
   return { receipt, outcome, voiceTotals };
 }
 
 export function writerMetadata(note) {
   const { day, visibility, reason, continued, slug, originalHash, voice } = note;
-  return { day, visibility, reason, continued, slug, originalHash, voice: voice ?? null };
+  return { day, visibility, reason, continued, slug, originalHash, voice: voice ?? null, ...(note.videos?.length && { videos: normalizeVideos(note.videos) }) };
 }
 
 export function activityRecorder() {
@@ -372,7 +392,9 @@ export function activityRecorder() {
   };
 }
 
-export async function synchronizeWriter({ token, request, state, notes, events, apply, persist }) {
+export async function synchronizeWriter({ token, request, state, notes, events, apply, persist, loadVideo, primaryId, protectedIds = [] }) {
+  const protectedNotes = new Set(protectedIds);
+  notes = notes.filter(n => !protectedNotes.has(n.id));
   const sent = Object.fromEntries(notes.map(note => [note.id, normalizeNote(note)]));
   const result = await syncPrivate({
     token, request, notes: notes.map(note => ({ ...note, base: state.bases?.[note.id] })),
@@ -380,20 +402,21 @@ export async function synchronizeWriter({ token, request, state, notes, events, 
   });
   const received = [];
   for (const [id, note] of Object.entries(result.notes)) {
+    if (protectedNotes.has(id)) continue;
     if (sent[id] && await noteHash(sent[id]) === result.revisions[id]) continue;
     received.push(note);
   }
   const failures = new Set(await apply(received));
   const next = { key: result.key, activity: result.activity, bases: { ...state.bases }, metadata: { ...state.metadata } };
   for (const [id, note] of Object.entries(result.notes)) {
-    if (failures.has(id)) continue;
+    if (failures.has(id) || protectedNotes.has(id)) continue;
     next.bases[id] = result.revisions[id];
     next.metadata[id] = writerMetadata(note);
   }
   next.voiceTotals = state.voiceTotals;
   await persist(next);
   const publication = await syncPublic({
-    token, request, notes: Object.values(result.publishable), events: result.activity,
+    token, request, loadVideo, primaryId, notes: Object.values(result.publishable), events: result.activity,
   });
   await persist({ ...next, voiceTotals: publication.voiceTotals });
   return { ...publication, received: received.map(note => note.id), conflicts: result.conflicts, failures: [...failures], notes: result.notes };
@@ -406,6 +429,6 @@ export async function importPublic(id, section, slug, text) {
     id: fields.id && idPattern.test(fields.id) ? fields.id : id, section, slug,
     day: fields.date ?? slug.slice(0, 10), title: fields.title ?? '', body,
     visibility: fields.sealed ? 'sealed' : 'public', reason: fields.sealed, continued: fields.continued,
-    originalHash: await digest(text),
+    originalHash: await digest(text), videos: fields.videos,
   });
 }

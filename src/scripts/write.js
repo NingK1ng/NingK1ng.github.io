@@ -2,6 +2,8 @@ import { createRepo, REPO, toBase64 } from '../lib/github.js';
 import { countWritten, shortDay, writingDay } from '../lib/writing.js';
 import { redeem } from '../lib/device.js';
 import { activityRecorder, activityTotals, importPublic, mergeActivity, readWriterNote, readWriterTrash, synchronizeWriter } from '../lib/writer-sync.js';
+import { createVideoEditor, isVideoFile } from '../lib/video-editor.js';
+import { MAX_VIDEO_BYTES, resolveVideo } from '../lib/video-storage.js';
 import { bindWriterVoice, localVoiceCommand } from '../lib/writer-voice.js';
 
 const TOKEN = 'write:token';
@@ -55,10 +57,18 @@ async function transact(store, mode, operation) {
   const database = await db;
   return new Promise((resolve, reject) => {
     const transaction = database.transaction(store, mode);
-    const request = operation(transaction.objectStore(store));
+    let request;
+    try {
+      request = operation(transaction.objectStore(Array.isArray(store) ? store[0] : store));
+    } catch (error) {
+      // A synchronous clone/put failure must also roll back earlier writes.
+      transaction.abort();
+      reject(error);
+      return;
+    }
     transaction.oncomplete = () => resolve(request?.result);
-    transaction.onabort = () => reject(transaction.error);
-    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('Storage transaction aborted'));
+    transaction.onerror = event => reject(event.target.error ?? transaction.error ?? new Error('Storage write failed'));
   });
 }
 
@@ -73,6 +83,56 @@ const repo = () => createRepo({ token: localStorage.getItem(TOKEN) });
 function setStatus(text = '', kind = '') {
   status.textContent = text;
   status.dataset.kind = kind;
+}
+
+const videoMessages = {
+  VIDEO_UNAVAILABLE: 'Video storage unavailable',
+  VIDEO_UPLOAD: 'Could not upload the video',
+  VIDEO_PENDING: 'Video publishing is pending. Sync again shortly.',
+  VIDEO_LIMIT: 'Video storage full',
+  VIDEO_MISSING: 'Sync on the device where you added the video',
+  VIDEO_FORMAT: 'Choose a playable MP4',
+};
+
+// Use distinct keys in the existing binary store so older tabs can stay open.
+// The writer store, private sync and word counter see only the references.
+const videoKey = video => 'video:' + video.id;
+const videos = createVideoEditor($('videos'), {
+  read: video => transact('images', 'readonly', store => store.get(videoKey(video))),
+  remote: (video, note) => note.visibility === 'public'
+    ? resolveVideo(video, { token: localStorage.getItem(TOKEN) }) : null,
+  canEdit: () => !opening && !sending && !dialog.open,
+  async changed(list, note, attachment) {
+    if (note !== draft) return;
+    const previous = draft.videos ?? [];
+    const pending = draft.pendingVideoEdit;
+    draft.videos = list;
+    if (list.length !== previous.length || list.some((v, i) => v.id !== previous[i]?.id)) draft.pendingVideoEdit = true;
+    page.classList.remove('submitted');
+    setStatus();
+    const removed = previous.filter(old => !list.some(item => item.id === old.id));
+    try { await save(attachment, removed); }
+    catch (error) {
+      draft.videos = previous;
+      draft.pendingVideoEdit = pending;
+      throw error;
+    }
+  },
+  failed: error => setStatus(error.code === 'VIDEO_LIMIT'
+    ? `Choose an MP4 up to ${MAX_VIDEO_BYTES / 1024 / 1024} MiB`
+    : videoMessages[error.code] ?? 'Could not save the video', 'refused'),
+});
+
+function releaseVideos(transaction, removed) {
+  // A second draft or a conflict copy may still point at a local video.
+  const request = transaction.objectStore('writer').getAll();
+  request.onsuccess = () => {
+    for (const video of removed) {
+      if (!request.result.some(note => note?.videos?.some(item => item.id === video.id))) {
+        transaction.objectStore('images').delete(videoKey(video));
+      }
+    }
+  };
 }
 
 function showCount() {
@@ -93,20 +153,22 @@ function previewImage(src) {
   return blobs.get(name)?.url ?? (draft.slug ? `${raw}/${draft.slug}/${name}` : src);
 }
 
-function save() {
+function save(attachment, removed = []) {
   draft.title = title.value;
   draft.body = editor.value;
   draft.voice = editor.voice;
   const snapshot = structuredClone(draft);
-  cached.set(snapshot.id, snapshot);
-  saving = saving.catch(() => {}).then(() => transact('writer', 'readwrite', store => {
+  const stores = attachment || removed.length ? ['writer', 'images'] : 'writer';
+  saving = saving.catch(() => {}).then(() => transact(stores, 'readwrite', store => {
+    if (attachment) store.transaction.objectStore('images').put(attachment.local, videoKey(attachment.video));
     store.put(snapshot, 'note:' + snapshot.id);
+    if (removed.length) releaseVideos(store.transaction, removed);
     store.put(snapshot.id, 'active:' + section);
     if (Object.keys(ledger.events).length) {
       const eventKey = Object.keys(ledger.events)[0].slice(0, 36);
       store.put({ events: structuredClone(ledger.events) }, 'activity:' + eventKey);
     }
-  }));
+  })).then(() => { cached.set(snapshot.id, snapshot); });
   return saving;
 }
 
@@ -127,7 +189,7 @@ function typed(day, count) {
 function listNotes() {
   const list = $('notes');
   list.querySelectorAll('[data-private]').forEach(button => button.remove());
-  const local = [...cached.values()].filter(note => note.section === section && note.visibility !== 'trashed' && (note.body || note.title) &&
+  const local = [...cached.values()].filter(note => note.section === section && note.visibility !== 'trashed' && (note.body || note.title || note.videos?.length) &&
     !list.querySelector(`[data-target="${String(note.slug ?? '').replace(/[^0-9-]/g, '')}"]`));
   local.sort((left, right) => right.day.localeCompare(left.day));
   for (const note of local) {
@@ -171,10 +233,11 @@ async function showDraft(note) {
   else {
     const { createPaperEditor } = await import('./paper-editor.js');
     editor = await createPaperEditor(document.querySelector('.paper-area'), {
-      initial: draft.body, initialVoice: draft.voice, onChange: changed, onTyped: typed, onFiles: addImages,
-      imageURL: previewImage, onRefused: () => setStatus('Images only', 'refused'),
+      initial: draft.body, initialVoice: draft.voice, onChange: changed, onTyped: typed, onFiles: addFiles,
+      imageURL: previewImage, onRefused: () => setStatus('Images or MP4 only', 'refused'),
     });
   }
+  videos.show(draft);
   showCount();
 }
 
@@ -184,7 +247,7 @@ async function open(target) {
   $('open').open = false;
   try {
     if (voice.active) await voice.finish();
-    await imageWork;
+    await Promise.all([imageWork, videos.flush()]);
     if (draft && editor) await save();
     document.querySelector('.paper-area').inert = true;
     const found = target ? (cached.get(target) ?? [...cached.values()].find(note => note.section === section && note.slug === target)) : null;
@@ -194,12 +257,19 @@ async function open(target) {
     setStatus();
     document.querySelector('.paper-area').inert = false;
     editor.focus();
-  } catch {
-    setStatus('Could not open it', 'refused');
+  } catch (error) {
+    setStatus(videoMessages[error.code] ?? 'Could not open it', 'refused');
   } finally {
     document.querySelector('.paper-area').inert = false;
     opening = false;
   }
+}
+
+function addFiles(files) {
+  const items = Array.from(files);
+  const images = items.filter(file => !isVideoFile(file) && file.type.startsWith('image/'));
+  if (images.length) addImages(images);
+  videos.add(items.filter(isVideoFile));
 }
 
 function addImages(files) {
@@ -257,16 +327,24 @@ async function sync(trash = false) {
   if (trash) setStatus('Saving…');
   try {
     if (voice.active && !await voice.finish()) return;
-    if (trash && !title.value.trim() && !editor.value.trim()) { setStatus(); return; }
-    await imageWork;
+    await Promise.all([imageWork, videos.flush()]);
+    if (trash && !title.value.trim() && !editor.value.trim() && !draft.videos?.length) { setStatus(); return; }
+    // The private sync may succeed before the public upload fails. In that
+    // case only a new explicit confirmation on this draft should retry it.
+    if (visibility === 'public' && draft.videos?.length) draft.pendingVideoEdit = true;
     Object.assign(draft, { visibility, reason: visibility === 'sealed' ? reason : '', day: trash ? draft.day : $('writing-date').value });
     await save();
     const records = await transact('writer', 'readonly', store => store.getAll());
-    const local = trash ? [draft] : records.filter(item => item?.id && (item.body || item.title || state.bases?.[item.id]));
+    // Attaching a file to a previously public draft is not consent to upload
+    // it when the author syncs a different piece.
+    const protectedIds = records.filter(item => item?.pendingVideoEdit && item.id !== draft.id).map(item => item.id);
+    const local = trash ? [draft] : records.filter(item => item?.id && !protectedIds.includes(item.id) &&
+      (item.body || item.title || item.videos?.length || state.bases?.[item.id]));
     const events = mergeActivity(...records.filter(item => item?.events).map(item => item.events), ledger.events);
     const tokens = localStorage.getItem(TOKEN);
     const result = await synchronizeWriter({
-      token: tokens, state, notes: await Promise.all(local.map(prepare)), events,
+      token: tokens, state, protectedIds, primaryId: draft.id, loadVideo: videos.loadVideo,
+      notes: await Promise.all(local.map(prepare)), events,
       apply: async notes => {
         await transact('writer', 'readwrite', store => {
           for (const note of notes) store.put({ ...note, pending: [] }, 'note:' + note.id);
@@ -283,6 +361,9 @@ async function sync(trash = false) {
       // reason or assets. Do not write old metadata back over the received note.
       await showDraft(cached.get(id) ?? result.notes[id]);
     }
+    if (!result.conflicts[id] && !result.outcome[id]?.conflict && !result.failures.includes(id)) {
+      delete draft.pendingVideoEdit;
+    }
     await save();
     listNotes();
     dialog.close();
@@ -297,7 +378,7 @@ async function sync(trash = false) {
     showCount();
   } catch (error) {
     const messages = { 401: 'The device needs to be unlocked again', 403: 'Writing permission unavailable', 404: 'Writing storage unavailable' };
-    const message = messages[error.status] ?? 'Could not sync';
+    const message = videoMessages[error.code] ?? messages[error.status] ?? 'Could not sync';
     if (trash) setStatus(message, 'refused');
     else $('sync-error').textContent = message;
   } finally {
@@ -317,6 +398,7 @@ function visibilityChanged() {
 async function showSync() {
   if (!draft || sending || opening || dialog.open) return;
   if (voice.active && !await voice.finish()) return;
+  try { await videos.flush(); } catch { return; }
   if (sending || opening || dialog.open) return;
   $('writing-date').value = draft.day;
   form.elements.visibility.value = draft.visibility === 'trashed' ? 'draft' : draft.visibility ?? 'draft';
@@ -336,7 +418,7 @@ document.addEventListener('click', event => {
   if (!$('open').contains(event.target)) $('open').open = false;
 });
 $('pick-image').addEventListener('click', () => $('image-file').click());
-$('image-file').addEventListener('change', event => { addImages(event.target.files); event.target.value = ''; });
+$('image-file').addEventListener('change', event => { addFiles(event.target.files); event.target.value = ''; });
 $('submit').addEventListener('click', showSync);
 $('trash-note')?.addEventListener('click', () => sync(true));
 $('cancel-sync').addEventListener('click', () => dialog.close());
@@ -378,6 +460,7 @@ $('save-token').addEventListener('click', () => {
 });
 $('forget').addEventListener('click', async () => {
   if (!confirm('Forget the token in this browser? Writing will need a new device code.')) return;
+  await videos.flush().catch(() => {});
   await saving;
   localStorage.removeItem(TOKEN);
   location.reload();
