@@ -1,3 +1,4 @@
+import { installMathSwitch } from './math-switch.js';
 import { CrepeBuilder } from '@milkdown/crepe/builder';
 import { codeMirror } from '@milkdown/crepe/feature/code-mirror';
 import { latex } from '@milkdown/crepe/feature/latex';
@@ -193,6 +194,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     })));
   await crepe.create();
   view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
+  installMathSwitch(view, () => replacing || Boolean(voiceInput));
   const parse = value => crepe.editor.action(ctx => ctx.get(parserCtx)(value));
   function applyVoice(voice) {
     if (!voice) return;
@@ -280,8 +282,12 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
         try { parsed = parse(text); }
         catch { parsed = null; }
         finally { parsingDictation = false; }
-        if (parsed) transaction.replaceSelection(Slice.maxOpen(parsed.content, false));
-        else transaction.insertText(text);
+        // Opening the edges of a code_block flattens a formula-only
+        // transcript to plain text when dictating in the middle of prose.
+        if (parsed?.childCount) {
+          const edge = node => node?.type.name === 'paragraph' ? 1 : 0;
+          transaction.replaceSelection(new Slice(parsed.content, edge(parsed.firstChild), edge(parsed.lastChild)));
+        } else transaction.insertText(text);
         tagDictation(transaction, voiceDay);
       } else {
         transaction.setMeta('addToHistory', false);

@@ -11,6 +11,18 @@ const activityPath = 'data/typed-activity.json';
 const voicePath = 'data/voice-activity.json';
 const publicationPath = 'data/writer-publications.json';
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
+function validDay(value) {
+  if (typeof value !== 'string' || !dayPattern.test(value)) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+function checkIdentities(notes) {
+  const seen = new Set();
+  for (const note of notes) {
+    if (seen.has(note.id)) throw new Error('Duplicate draft ID');
+    seen.add(note.id);
+  }
+}
 const slugPattern = /^\d{4}-\d{2}-\d{2}(?:-\d+)?$/;
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/;
 export const attachmentPattern = /^(?:_attachments\/)?img-[a-z0-9-]+\.(?:png|jpe?g|gif|webp)$/;
@@ -52,7 +64,7 @@ export function mergeActivity(...sources) {
   const events = {};
   for (const source of sources) {
     for (const [key, value] of Object.entries(source ?? {})) {
-      if (!idPattern.test(key) || !sections.includes(value?.section) || !dayPattern.test(value.day) ||
+      if (!idPattern.test(key) || !sections.includes(value?.section) || !validDay(value.day) ||
           !Number.isSafeInteger(value.count) || value.count < 1) continue;
       if (!Object.hasOwn(events, key) || value.count > events[key].count) events[key] = value;
     }
@@ -69,9 +81,9 @@ export function activityTotals(events) {
 }
 
 export function normalizeNote(note) {
-  if (!idPattern.test(note.id) || !sections.includes(note.section) || !dayPattern.test(note.day) ||
+  if (typeof note?.id !== 'string' || !idPattern.test(note.id) || !sections.includes(note.section) || !validDay(note.day) ||
       typeof note.title !== 'string' || typeof note.body !== 'string') throw new Error('Invalid draft');
-  const continued = [...new Set((note.continued ?? []).filter(day => dayPattern.test(day) && day > note.day))].sort();
+  const continued = [...new Set((note.continued ?? []).filter(day => validDay(day) && day > note.day))].sort();
   const assets = Object.fromEntries(Object.entries(note.assets ?? {}).filter(([path, data]) =>
     attachmentPattern.test(path) && typeof data === 'string').sort(([left], [right]) => left.localeCompare(right)));
   const visibility = note.visibility === 'public' ? 'public' :
@@ -109,6 +121,7 @@ async function readWriterNotes({ token, request, existingKey }, id) {
   const commit = ref.object.sha;
   const wrapped = await repo.read(keyPath, commit);
   const encryptedIndex = await repo.read(indexPath, commit);
+  if (wrapped !== null && !encryptedIndex) throw new Error('Missing writing index');
   if (!encryptedIndex) return [];
   let secret;
   try { secret = await decrypt(await wrappingKey(token), keyPath, wrapped); }
@@ -135,17 +148,19 @@ export async function readWriterNote(options, id) {
 export async function syncPrivate({ token, request, notes = [], events = {}, existingKey }) {
   const repo = createRepo({ token, repo: PRIVATE_REPO, branch, ...(request && { fetch: request }) });
   if ((await repo.call('GET', ''))?.private !== true) throw new GitHubError(403, 'Private writing storage unavailable');
-  await initializeBranch(repo);
+  checkIdentities(notes);
   const wrap = await wrappingKey(token);
   const candidates = await Promise.all(notes.map(async (candidate) => {
     const note = normalizeNote(candidate);
     return { note, revision: await noteHash(note), base: candidate.base ?? '' };
   }));
+  await initializeBranch(repo);
   let result;
   await repo.commit('Sync writing', async ({ commit }) => {
     const wrapped = await repo.read(keyPath, commit);
     const encryptedIndex = await repo.read(indexPath, commit);
     let secret;
+    if (wrapped !== null && !encryptedIndex) throw new Error('Missing writing index');
     let needsWrap = !wrapped;
     if (wrapped) {
       try { secret = await decrypt(wrap, keyPath, wrapped); }
@@ -161,7 +176,8 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
     const key = await importKey(base64Bytes(secret));
     const oldText = encryptedIndex ? await decrypt(key, indexPath, encryptedIndex) : '';
     const old = oldText ? JSON.parse(oldText) : { revisions: {}, events: {} };
-    const revisions = { ...old.revisions };
+    if (!old.revisions || typeof old.revisions !== 'object' || Array.isArray(old.revisions)) throw new Error('Invalid writing index');
+    const revisions = Object.assign(Object.create(null), old.revisions);
     const activity = mergeActivity(old.events, events);
     const changes = [];
     const written = {};
@@ -175,10 +191,19 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
       }
       if (base && revision === base && revisions[note.id]) continue;
       const collided = revisions[note.id] && revisions[note.id] !== base;
-      const copy = collided ? normalizeNote({
-        ...note, id: `conflict-${revision.slice(0, 32)}`, visibility: 'draft', slug: '',
-      }) : note;
-      const hash = collided ? await noteHash(copy) : revision;
+      // Retries must be idempotent, including when another writer already
+      // edited the copy from a previous collision. Never replace that copy.
+      let copy = note;
+      let hash = revision;
+      if (collided) {
+        const stem = 'conflict-' + revision.slice(0, 32);
+        for (let n = 1; ; n++) {
+          const id = n === 1 ? stem : stem + '-' + n;
+          copy = normalizeNote({ ...note, id, visibility: 'draft', slug: '', aliases: [], originalHash: '' });
+          hash = await noteHash(copy);
+          if (revisions[id] === hash || (!revisions[id] && !notes.some(item => item.id === id))) break;
+        }
+      }
       if (revisions[copy.id] !== hash) {
         const path = `drafts/${copy.id}.json`;
         changes.push({ path, content: await encrypt(key, path, JSON.stringify(copy)) });
@@ -202,6 +227,7 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
 
 // Explicit projection. Private drafts and their attachments never become blobs in the public repo.
 export async function syncPublic({ token, request, notes, events }) {
+  checkIdentities(notes);
   const repo = createRepo({ token, ...(request && { fetch: request }) });
   let outcome = {};
   let voiceTotals;
@@ -224,6 +250,10 @@ export async function syncPublic({ token, request, notes, events }) {
     const changes = [];
     outcome = {};
     const folders = {};
+    const assigned = new Set();
+    // A withdrawn article still owns its permalink if it is restored later.
+    const reserved = Object.values(map).filter(row => row?.removed && row.slug);
+
     let fictionIndex;
     for (const item of notes) {
       const note = normalizeNote(item);
@@ -247,10 +277,20 @@ export async function syncPublic({ token, request, notes, events }) {
       }
       if (slug && !slugPattern.test(slug)) throw new Error('Invalid published path');
       const parent = `content/${note.section}`;
-      if (!folders[note.section]) folders[note.section] = await repo.list(parent, commit);
+      if (!folders[note.section]) {
+        folders[note.section] = await repo.list(parent, commit);
+        for (const record of reserved) {
+          if (!record.section || record.section === note.section) folders[note.section].push(record.slug);
+        }
+        for (const item of notes) {
+          if (item.section === note.section && item.slug) folders[note.section].push(item.slug);
+        }
+      }
       const target = slug || freeFolder(folders[note.section], note.day);
       const folder = `${parent}/${target}`;
       const path = `${folder}/index.md`;
+      if (assigned.has(path)) throw new Error('Duplicate published path');
+      assigned.add(path);
       const current = slug ? await repo.read(path, commit) : null;
       if (current && !(legacySeal && splitFrontMatter(current).fields.sealed) &&
           await digest(current) !== (old?.hash || note.originalHash)) {
@@ -267,7 +307,7 @@ export async function syncPublic({ token, request, notes, events }) {
         for (const asset of old?.assets ?? []) {
           if (attachmentPattern.test(asset)) changes.push({ path: `${folder}/${asset}`, remove: true });
         }
-        if (!old?.removed) map[note.id] = { slug: target, removed: true };
+        if (!old?.removed) map[note.id] = { slug: target, section: note.section, removed: true };
       } else {
         const sealed = note.visibility === 'sealed';
         const fields = { id: note.id, date: note.day, title: note.title, continued: note.continued, writer: 1 };
@@ -356,7 +396,7 @@ export async function synchronizeWriter({ token, request, state, notes, events, 
     token, request, notes: Object.values(result.publishable), events: result.activity,
   });
   await persist({ ...next, voiceTotals: publication.voiceTotals });
-  return { ...publication, conflicts: result.conflicts, failures: [...failures], notes: result.notes };
+  return { ...publication, received: received.map(note => note.id), conflicts: result.conflicts, failures: [...failures], notes: result.notes };
 }
 
 export async function importPublic(id, section, slug, text) {

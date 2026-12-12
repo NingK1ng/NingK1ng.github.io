@@ -39,7 +39,13 @@ function prose(markdown) {
     .replace(/`[^`\n]*`/g, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/https?:\/\/\S+/g, ' ');
+    .replace(/https?:\/\/\S+/g, ' ')
+    // Markdown writers escape leading spaces after a display, and digits
+    // immediately after inline math. Count the visible text, not the entity.
+    .replace(/&#(?:x([0-9a-f]{1,6})|([0-9]{1,7}));/gi, (raw, hex, dec) => {
+      const value = hex ? parseInt(hex, 16) : Number(dec);
+      return value <= 0x10ffff ? String.fromCodePoint(value) : raw;
+    });
 }
 
 /** The units counted: each Chinese character, and each Latin word or number. */

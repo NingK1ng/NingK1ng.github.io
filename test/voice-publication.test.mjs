@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toBase64 } from '../src/lib/github.js';
 import { countVoiceByDay, reconcileVoice } from '../src/lib/voice-count.js';
-import { PRIVATE_REPO, readWriterTrash, syncPrivate, syncPublic } from '../src/lib/writer-sync.js';
+import { PRIVATE_REPO, readWriterTrash, syncPrivate, syncPublic, synchronizeWriter } from '../src/lib/writer-sync.js';
 
 const day = '2026-12-11';
 const note = {
@@ -111,4 +111,61 @@ test('new trash drafts and sealed Fiction add no public speech counts', async ()
   assert(!publicFiles.has(paths.article));
   assert(!publicFiles.has(paths.speech));
   assert.deepEqual(result.voiceTotals, { science: {}, fiction: {} });
+});
+
+test('a retry cannot overwrite a subsequently edited conflict copy', async () => {
+  const { request } = repositories();
+  const sync = notes => syncPrivate({ token: 'fixture', request, notes });
+  await sync([note]);
+  const concurrent = { ...note, title: '测试2' };
+  const fork = await sync([concurrent]);
+  const id = fork.conflicts[note.id];
+  const later = { ...fork.notes[id], body: '测试2', base:fork.revisions[id] };
+  await sync([later]);
+  const repeated = await sync([concurrent]);
+  assert.equal(repeated.notes[id].body,'测试2');
+  assert.notEqual(repeated.conflicts[note.id], id);
+  assert.equal(repeated.notes[repeated.conflicts[note.id]].body,'测试1');
+  const again = await sync([concurrent]);
+  assert.deepEqual(again.conflicts,repeated.conflicts);
+});
+test('a removed post and a second post from the same day keep distinct paths when both return', async () => {
+  const { publicFiles,request } = repositories();
+  const send = notes => syncPublic({token:'fixture',request,notes,events:{}});
+  const other={...note,id:'fixture2',body:'测试2'};
+  await send([note]);
+  await send([{...note,visibility:'draft'}]);
+  const result=await send([other,note]);
+  assert.notEqual(result.outcome[note.id].slug,result.outcome[other.id].slug);
+  assert.equal([...publicFiles.keys()].filter(key=>key.endsWith('index.md')).length,2);
+});
+test('invalid calendar dates and repeated draft identities cannot change the private store', async () => {
+  const { request,privateFiles }=repositories();
+  const sync=notes=>syncPrivate({token:'fixture',request,notes});
+  await assert.rejects(sync([{...note,day:'2026-02-30'}]));
+  await assert.rejects(sync([note,{...note,title:'测试2'}]));
+  assert.equal(privateFiles.size,0);
+});
+test('a wrapped key without the draft index cannot initialize a new, empty history',async()=>{
+  const {request,privateFiles}=repositories();
+  await syncPrivate({token:'fixture',request,notes:[note]});
+  privateFiles.delete('index.json');
+  await assert.rejects(syncPrivate({token:'fixture',request,notes:[]}));
+  assert(!privateFiles.has('index.json'));
+});
+
+test('a remote change to visibility alone must be applied and retained locally', async () => {
+  const {request}=repositories();
+  const token='fixture';
+  const original = await syncPrivate({token,request,notes:[note]});
+  const revised = {...note,visibility:'draft',day:'2026-12-10',base:original.revisions[note.id]};
+  await syncPrivate({token,request,notes:[revised]});
+  let received, saved;
+  const result=await synchronizeWriter({token,request,notes:[note],state:{bases:original.revisions},events:{},
+    apply:async incoming => {received=incoming;return [];},
+    persist:async value=>{saved=value;}});
+  assert.deepEqual(result.received,[note.id]);
+  assert.equal(received[0].body,note.body);
+  assert.equal(saved.metadata[note.id].visibility,'draft');
+  assert.equal(saved.metadata[note.id].day,'2026-12-10');
 });

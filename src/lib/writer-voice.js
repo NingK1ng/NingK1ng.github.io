@@ -1,54 +1,90 @@
-export function bindWriterVoice(button, { editor, command, canStart, status, label, failed }) {
+// A recording owns the editor and the callbacks which began it. Never let a
+// late poll, a second stop, or a start failure settle the next recording.
+export function bindWriterVoice(button, { editor, command, canStart, status, label, failed,
+    pollMs = 300, processingMs = 180000, commandMs = 20000 }) {
   let session;
-  let timer;
-  let busy = false;
+  const phase = name => { if (button.dataset.phase !== name) button.dataset.phase = name; };
 
-  function reset(text = '') {
-    clearTimeout(timer);
-    editor()?.endVoice(text);
-    const finished = session;
-    session = undefined;
-    busy = false;
-    button.disabled = false;
-    button.setAttribute('aria-pressed', 'false');
-    button.setAttribute('aria-label', label);
-    finished?.resolve();
+  async function call(current, action) {
+    let clock;
+    try {
+      const timeout = new Promise((_, reject) => {
+        clock = setTimeout(() => reject(new Error('dictation')), commandMs);
+      });
+      return await Promise.race([command(action, current.id), timeout]);
+    } finally { clearTimeout(clock); }
   }
 
-  async function read() {
-    const current = session;
-    if (!current) return;
+  function settle(current, text, error) {
+    if (current !== session) return;
+    clearTimeout(current.poll);
+    clearTimeout(current.deadline);
+    session = undefined;
     try {
-      const result = await command('result', current.id);
+      current.target.endVoice(text ?? current.target.voiceBuffer() ?? '');
+    } catch (cause) {
+      error = cause;
+    } finally {
+      phase('idle');
+      button.disabled = false;
+      button.setAttribute('aria-pressed', 'false');
+      button.setAttribute('aria-label', label);
+      current.resolve(!error);
+    }
+    if (error) status(failed(error));
+  }
+
+  function processing(current) {
+    phase('processing');
+    button.disabled = true;
+    current.deadline ??= setTimeout(() => {
+      settle(current, undefined, new Error('dictation'));
+    }, processingMs);
+  }
+
+  function consume(current, result) {
+    if (session !== current) return true;
+    if (result?.status === 'failed') {
+      settle(current, undefined, new Error(result.error || 'dictation'));
+      return true;
+    }
+    if (result?.status === 'completed') {
+      settle(current, result.text?.trim() ? result.text : undefined);
+      return true;
+    }
+    if (typeof result?.partial === 'string' && result.partial.trim()) current.target.updateVoice(result.partial);
+    if (current.stopping || result?.status === 'processing' || current.deadline) processing(current);
+    else phase('recording');
+    return false;
+  }
+
+  async function read(current) {
+    if (session !== current) return;
+    try {
+      const result = await call(current, 'result');
+      if (!['recording','processing','completed','failed'].includes(result?.status)) throw new Error('dictation');
+      if (consume(current, result)) return;
+      current.errors = 0;
+    } catch (error) {
       if (session !== current) return;
-      if (result.status === 'completed') {
-        reset(result.text || editor()?.voiceBuffer() || '');
+      // A dropped read is recoverable. Never resubmit start or stop.
+      if (['dictation', 'workflow', 'unauthorized'].includes(error?.message) || ++current.errors > 2) {
+        settle(current, undefined, error);
         return;
       }
-      if (result.status === 'failed') throw new Error(result.error);
-      if (typeof result.partial === 'string') editor()?.updateVoice(result.partial);
-      timer = setTimeout(read, current.stopping ? 650 : 300);
-    } catch (error) {
-      if (session !== current) return;
-      reset(editor()?.voiceBuffer());
-      status(failed(error));
     }
+    current.poll = setTimeout(() => read(current), current.deadline ? Math.min(650, pollMs * 2) : pollMs);
   }
 
-  async function finish() {
-    if (!session) return;
+  function finish() {
     const current = session;
-    if (current.stopping) return current.done;
-    current.stopping = true;
-    button.disabled = true;
-    try {
-      await current.start;
-      if (session === current) await command('stop', current.id);
-    } catch (error) {
-      if (session === current) {
-        reset(editor()?.voiceBuffer());
-        status(failed(error));
-      }
+    if (!current) return Promise.resolve(true);
+    if (!current.stopping && !current.deadline) {
+      current.stopping = true;
+      processing(current);
+      current.start.then(async () => {
+        if (session === current) consume(current, await call(current, 'stop'));
+      }).catch(error => settle(current, undefined, error));
     }
     return current.done;
   }
@@ -56,23 +92,22 @@ export function bindWriterVoice(button, { editor, command, canStart, status, lab
   button.addEventListener('pointerdown', event => event.preventDefault());
   button.addEventListener('click', async () => {
     if (session) { await finish(); return; }
-    if (busy || !editor() || !canStart()) return;
+    const target = editor();
+    if (!target || !canStart()) return;
     status('');
-    if (!editor().beginVoice()) return;
-    busy = true;
+    const id = crypto.randomUUID();
+    if (!target.beginVoice()) return;
+    let resolve;
+    const done = new Promise(callback => { resolve = callback; });
+    const current = session = { target, id, done, resolve, errors: 0 };
+    phase('starting');
     button.setAttribute('aria-pressed', 'true');
     button.setAttribute('aria-label', button.dataset.stopLabel);
-    const id = crypto.randomUUID();
-    let resolve;
-    const done = new Promise(finish => { resolve = finish; });
-    const start = Promise.resolve().then(() => command('start', id));
-    session = { id, resolve, done, start };
     try {
-      await start;
-      await read();
+      current.start = call(current, 'start');
+      if (!consume(current, await current.start)) await read(current);
     } catch (error) {
-      reset();
-      status(failed(error));
+      settle(current, '', error);
     }
   });
 

@@ -163,8 +163,9 @@ async function restoreImages(note) {
 }
 
 async function showDraft(note) {
-  draft = { ...fresh(), ...structuredClone(note) };
-  await restoreImages(draft);
+  const next = { ...fresh(), ...structuredClone(note) };
+  await restoreImages(next);
+  draft = next;
   title.value = draft.title;
   if (editor) editor.load(draft.body, draft.voice);
   else {
@@ -183,21 +184,27 @@ async function open(target) {
   $('open').open = false;
   try {
     if (voice.active) await voice.finish();
+    await imageWork;
     if (draft && editor) await save();
+    document.querySelector('.paper-area').inert = true;
     const found = target ? (cached.get(target) ?? [...cached.values()].find(note => note.section === section && note.slug === target)) : null;
     const candidate = found ?? (target ? await publicNote(target) : fresh());
     await showDraft(cached.get(candidate.id) ?? candidate);
     await save();
     setStatus();
+    document.querySelector('.paper-area').inert = false;
     editor.focus();
   } catch {
     setStatus('Could not open it', 'refused');
   } finally {
+    document.querySelector('.paper-area').inert = false;
     opening = false;
   }
 }
 
 function addImages(files) {
+  if (!draft || sending || opening) return;
+  files = Array.from(files);
   const target = draft;
   imageWork = imageWork.catch(() => {}).then(async () => {
     for (const file of files) {
@@ -249,10 +256,10 @@ async function sync(trash = false) {
   if (trashButton) trashButton.disabled = true;
   if (trash) setStatus('Saving…');
   try {
-    if (voice.active) await voice.finish();
+    if (voice.active && !await voice.finish()) return;
     if (trash && !title.value.trim() && !editor.value.trim()) { setStatus(); return; }
     await imageWork;
-    Object.assign(draft, { visibility, reason, day: trash ? draft.day : $('writing-date').value });
+    Object.assign(draft, { visibility, reason: visibility === 'sealed' ? reason : '', day: trash ? draft.day : $('writing-date').value });
     await save();
     const records = await transact('writer', 'readonly', store => store.getAll());
     const local = trash ? [draft] : records.filter(item => item?.id && (item.body || item.title || state.bases?.[item.id]));
@@ -271,8 +278,9 @@ async function sync(trash = false) {
     });
     const id = result.conflicts[draft.id] ?? draft.id;
     if (cached.has(id) && id !== draft.id) await showDraft(cached.get(id));
-    else if (result.notes[id] && (result.notes[id].body !== draft.body || result.notes[id].title !== draft.title ||
-      JSON.stringify(result.notes[id].voice ?? null) !== JSON.stringify(draft.voice))) {
+    else if (result.received.includes(id) && !result.failures.includes(id)) {
+      // An unchanged body can still have a different privacy setting, date,
+      // reason or assets. Do not write old metadata back over the received note.
       await showDraft(cached.get(id) ?? result.notes[id]);
     }
     await save();
@@ -308,7 +316,7 @@ function visibilityChanged() {
 
 async function showSync() {
   if (!draft || sending || opening || dialog.open) return;
-  if (voice.active) await voice.finish();
+  if (voice.active && !await voice.finish()) return;
   if (sending || opening || dialog.open) return;
   $('writing-date').value = draft.day;
   form.elements.visibility.value = draft.visibility === 'trashed' ? 'draft' : draft.visibility ?? 'draft';

@@ -73,3 +73,25 @@ test('folders and front matter', () => {
   assert.deepEqual(splitFrontMatter(text), { fields: { title: '测"试": 1', continued: ['2026-12-04'] }, body: '正文\n' });
   assert.deepEqual(splitFrontMatter('无前言'), { fields: {}, body: '无前言' });
 });
+
+test('409 retries only after observing a newer branch head', async () => {
+  const gh = fakeGitHub();
+  gh.state.moveOnce = true;
+  const repo = createRepo({ token: 'fixture', fetch: async (...args) => {
+    const response = await gh.fetch(...args);
+    if (response.status === 422) response.status = 409;
+    return response;
+  } });
+  await repo.commit('Test', async () => [{ path:'test.md', content:'测试1' }]);
+  assert.equal(gh.files()['test.md'],'测试1');
+  assert.equal(gh.state.calls.filter(call => call.startsWith('PATCH')).length,2);
+  const broken = fakeGitHub();
+  let attempts = 0;
+  const stable = createRepo({ token: 'fixture', fetch: async (url, options) => {
+    if (options.method !== 'PATCH') return broken.fetch(url,options);
+    attempts++;
+    return { ok:false, status:409 };
+  } });
+  await assert.rejects(stable.commit('Test', async () => [{ path:'test.md', content:'测试2' }]));
+  assert.equal(attempts,1);
+});

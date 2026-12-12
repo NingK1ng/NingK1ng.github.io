@@ -39,3 +39,13 @@ test('labels', () => {
   assert.equal(continuationOf('2026-11-22', '2026-12-04'), '续-11.22');
   assert.equal(continuationOf('2025-11-22', '2026-01-04'), '续-2025.11.22');
 });
+
+test('switching math mode never counts escaped spaces or digits as extra writing', () => {
+  const before = '测试1 $x_i$ 测试2';
+  const after = '测试1 \n\n$$\nx_i\n$$\n\n&#x20;测试2';
+  assert.equal(countWritten(before), 6);
+  assert.equal(countWritten(after), countWritten(before));
+  assert.equal(inserted(before, after), 0);
+  assert.equal(countWritten('测试1 $x$&#x32;'), 4);
+  assert.equal(countWritten('测试1&#32;测试2'), 6);
+});

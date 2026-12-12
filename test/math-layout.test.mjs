@@ -38,3 +38,13 @@ test('only new dictation infers display intent from an explicit lead-in', () => 
   assert.equal(tree.children[2].children[0].value, '测试2 ');
   assert.equal(tree.children[2].children[1].type, 'inlineMath');
 });
+
+test('dictated single symbols stay inline, persisted choices are not inferred again', () => {
+  const md = '核心公式：$x_i$，$\\theta$。';
+  const tree = processor.parse(md);
+  layoutMath(tree, { value:md }, true);
+  assert.equal(tree.children.length, 1);
+  assert.equal(tree.children[0].children.filter(node => node.type === 'inlineMath').length, 2);
+  assert.equal(parse('核心公式：$L=\\sum_i x_i$').children[0].type,'paragraph');
+  assert.equal(parse('$$\nx_i\n$$').children[0].type,'math');
+});

@@ -83,7 +83,11 @@ export function createRepo({ token, repo = REPO, branch = 'main', api = 'https:/
         await call('PATCH', `git/refs/heads/${branch}`, { sha: made.sha });
         return made.sha;
       } catch (error) {
-        if (error.status === 422 && attempt < attempts) continue;
+        if ([409, 422].includes(error.status) && attempt < attempts) {
+          const current = await head();
+          if (current.commit === made.sha) return made.sha;
+          if (current.commit !== base.commit) continue;
+        }
         throw error;
       }
     }
