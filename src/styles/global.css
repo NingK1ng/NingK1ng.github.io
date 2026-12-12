@@ -53,8 +53,9 @@ main { padding-bottom: 120px; }
 .site { display: flex; align-items: baseline; justify-content: space-between; padding-top: 56px; padding-bottom: 80px; view-transition-name: site-header; }
 .brand { position: relative; display: flex; align-items: baseline; gap: 16px; min-width: 0; }
 .name { font-size: 21px; letter-spacing: .01em; }
+.motto, .fiction-motto { font-size: 15px; white-space: nowrap; }
 .motto {
-  font-size: 15px; color: var(--soft); white-space: nowrap;
+  color: var(--soft);
   clip-path: inset(0 100% 0 0); opacity: 0; transform: translateX(-6px);
   transition: clip-path .875s var(--ease), opacity .562s ease, transform .875s var(--ease);
   pointer-events: none;
@@ -64,6 +65,30 @@ main { padding-bottom: 120px; }
 .site nav a { position: relative; color: var(--faint); transition: color .312s ease; }
 .site nav a:hover, .site nav a.here { color: var(--ink); }
 .site nav .dot { position: absolute; left: 50%; bottom: -8px; width: 14px; height: 1.5px; margin-left: -7px; background: var(--seal); view-transition-name: nav-dot; }
+
+.fiction-nav { position: relative; display: flex; }
+.fiction-motto {
+  position: absolute; top: 100%; right: 0; width: max-content; padding-top: 20px;
+  font-family: var(--cjk), serif; line-height: 1.85; letter-spacing: .025em;
+  visibility: hidden; opacity: 0; clip-path: inset(0 0 100%); transform: translateY(-7px);
+  transition: opacity .14s ease, transform .19s ease, clip-path .2s ease, visibility 0s .2s;
+}
+/* Fit the shorter headers without moving the calendar or the writing tools. */
+.site:has(+ main > .activity) .fiction-motto { padding-top: 4px; line-height: 1.5; }
+.wide .fiction-motto { padding-top: 10px; line-height: 1.5; pointer-events: none; }
+.fiction-nav .dot { transition: transform .22s var(--ease); }
+.fiction-nav.open .dot { transform: scaleX(1.32); }
+.fiction-nav.open .fiction-motto {
+  visibility: visible; opacity: 1; clip-path: inset(0); transform: none;
+  transition: opacity .22s ease, transform .33s var(--ease), clip-path .33s var(--ease), visibility 0s;
+  transition-delay: 75ms;
+}
+@media (min-width: 601px) {
+  /* The desk is close to the header. Tuck its marker under the label while the line is visible. */
+  .wide .fiction-motto { padding-top: 0; line-height: 1.5; }
+  .wide .site nav .dot { transition: translate .18s var(--ease) .14s, transform .22s var(--ease); }
+  .wide .site nav:has(.fiction-nav.open) .dot { translate: 0 -9px; transition-delay: 0s; }
+}
 
 /* Links in text: a hairline that draws itself in on hover. */
 .draw { background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; transition: background-size .438s var(--ease); padding-bottom: 1px; }
@@ -195,7 +220,8 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
   body { font-size: 16px; }
   .site { padding-top: 30px; padding-bottom: 56px; }
   .site:has(+ main > .activity) { padding-block: 16px 32px; }
-  .motto { position: absolute; left: 0; top: calc(100% + 6px); font-size: 13px; }
+  .motto, .fiction-motto { font-size: 13px; }
+  .motto { position: absolute; left: 0; top: calc(100% + 6px); }
   .site nav { gap: 22px; font-size: 16px; }
   .maps { row-gap: 24px; column-gap: 16px; }
   .activity[data-range="half"] .maps { grid-template-columns: 1fr; }

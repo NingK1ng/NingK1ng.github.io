@@ -33,7 +33,10 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
       </div>
       <nav lang="en" aria-label="Columns">
         <a href="/science/" class:list={{ here: section === 'science' }} aria-current={section === 'science' ? 'page' : undefined}>Science{section === 'science' && <span class="dot" />}</a>
-        <a href="/fiction/" class:list={{ here: section === 'fiction' }} aria-current={section === 'fiction' ? 'page' : undefined}>Fiction{section === 'fiction' && <span class="dot" />}</a>
+        <span class="fiction-nav">
+          <a href="/fiction/" aria-describedby="fiction-motto" class:list={{ here: section === 'fiction' }} aria-current={section === 'fiction' ? 'page' : undefined}>Fiction{section === 'fiction' && <span class="dot" />}</a>
+          <span id="fiction-motto" class="fiction-motto" lang="zh-CN" role="tooltip">我探索想象力不存在的边界</span>
+        </span>
         <a href={section === 'fiction' ? '/write/fiction/?new' : '/write/?new'} class="new" aria-label="New note" title="New note"><span aria-hidden="true"></span></a>
       </nav>
     </header>
@@ -47,6 +50,32 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
           event.preventDefault();
           event.currentTarget.parentElement.classList.toggle('open');
         }
+      });
+      // Keep the first tap a normal link. On the Fiction index a tap can reveal the motto.
+      const fictionNav = document.querySelector('.fiction-nav');
+      const fictionLink = fictionNav.querySelector('a');
+      const hideMotto = () => fictionNav.classList.remove('open');
+      fictionNav.addEventListener('pointerenter', (event) => {
+        if (event.pointerType !== 'touch') fictionNav.classList.add('open');
+      });
+      fictionNav.addEventListener('pointerleave', (event) => {
+        if (event.pointerType !== 'touch' && !fictionLink.matches(':focus-visible')) hideMotto();
+      });
+      fictionLink.addEventListener('focus', () => {
+        if (fictionLink.matches(':focus-visible')) fictionNav.classList.add('open');
+      });
+      fictionLink.addEventListener('blur', hideMotto);
+      fictionLink.addEventListener('click', (event) => {
+        if (location.pathname === '/fiction/' && matchMedia('(hover: none)').matches && event.detail) {
+          event.preventDefault();
+          fictionNav.classList.toggle('open');
+        }
+      });
+      document.addEventListener('pointerdown', (event) => {
+        if (!fictionNav.contains(event.target)) hideMotto();
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') hideMotto();
       });
     </script>
   </body>
