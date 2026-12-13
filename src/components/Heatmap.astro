@@ -49,7 +49,7 @@ const grids = spans.map((span) => {
 });
 ---
 <figure class:list={['heatmap', tone]}>
-  <span class="caption" lang="en">{label}</span>
+  <span class="caption" lang="en" aria-describedby={`${tone}-motto`}>{label}</span>
   <p class="today" lang="en"><span class="n" data-recent={recent}>{(counts[today] ?? 0).toLocaleString('en-US')}</span> <span class="caption">characters today</span></p>
   {grids.map((grid) => (
     <div class="hm" data-span={grid.key} style={`--weeks: ${grid.weeks}`} lang="en">

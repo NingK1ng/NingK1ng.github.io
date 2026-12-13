@@ -91,7 +91,7 @@ a:hover .draw, a:focus-visible .draw, .draw:hover { background-size: 100% 1px; }
 .activity[data-range="month"] .maps, .activity[data-range="half"] .maps { grid-template-columns: 1fr 1fr; }
 
 .heatmap { min-width: 0; margin: 0; }
-.heatmap > .caption { display: block; height: 18px; line-height: 18px; }
+.heatmap > .caption { display: block; width: fit-content; height: 18px; line-height: 18px; }
 .today { margin: 4px 0 12px; display: flex; align-items: baseline; gap: 10px; }
 .today .n { font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
 .today .caption { color: var(--faint); }

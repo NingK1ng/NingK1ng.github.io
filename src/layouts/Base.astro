@@ -84,18 +84,22 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
         }
       } catch { /* Storage may be disabled. Same-page clicks and hover still work. */ }
 
-      for (const link of document.querySelectorAll('.site a[aria-describedby]')) {
-        const motto = document.getElementById(link.getAttribute('aria-describedby'));
+      const mottoTriggers = '.site a[aria-describedby], .heatmap > .caption[aria-describedby]';
+      for (const trigger of document.querySelectorAll(mottoTriggers)) {
+        const motto = document.getElementById(trigger.getAttribute('aria-describedby'));
         const show = () => showMotto(motto);
         const hide = () => {
           if (motto.classList.contains('open')) showMotto(null);
         };
-        link.addEventListener('pointerenter', (event) => {
+        trigger.addEventListener('pointerenter', (event) => {
           if (event.pointerType !== 'touch') show();
         });
-        link.addEventListener('pointerleave', (event) => {
+        trigger.addEventListener('pointerleave', (event) => {
           if (event.pointerType !== 'touch') hide();
         });
+        // The activity labels only reveal their line. Navigation and holds belong to links.
+        if (!(trigger instanceof HTMLAnchorElement)) continue;
+        const link = trigger;
         link.addEventListener('focus', () => {
           if (link.matches(':focus-visible')) show();
         });
@@ -116,12 +120,20 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
           }
         });
       }
+      // A pointer already over a label when the page becomes visible may not enter again.
+      const restoreHover = () => {
+        if (!matchMedia('(hover: hover)').matches) return;
+        const hovered = document.querySelector(`:is(${mottoTriggers}):hover`);
+        if (hovered) showMotto(document.getElementById(hovered.getAttribute('aria-describedby')));
+      };
+      window.addEventListener('pageshow', restoreHover);
       window.addEventListener('pagehide', dismissMottos);
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) dismissMottos();
+        else restoreHover();
       });
       document.addEventListener('pointerdown', (event) => {
-        if (!event.target.closest('.site a[aria-describedby]')) dismissMottos();
+        if (!event.target.closest(mottoTriggers)) dismissMottos();
       });
       document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') dismissMottos();
