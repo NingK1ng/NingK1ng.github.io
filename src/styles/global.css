@@ -45,12 +45,11 @@ main { padding-bottom: 120px; }
 .rise { animation: rise .875s var(--ease) both; animation-delay: calc(min(var(--i, 0), 14) * 69ms); }
 
 /* Between pages the header stays put and the seal mark slides to the new section. */
-@view-transition { navigation: auto; }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 ::view-transition-group(nav-dot) { animation-duration: .562s; animation-timing-function: var(--ease); }
 
 /* ---- Header ---- */
-.site { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding-top: 56px; padding-bottom: 80px; view-transition-name: site-header; }
+.site { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding-top: 24px; margin-bottom: 80px; view-transition-name: site-header; }
 .brand { position: relative; display: flex; align-items: baseline; gap: 16px; min-width: 0; }
 .name { font-size: 21px; letter-spacing: .01em; }
 /* Keep a single baseline beside the name even when the translation wraps. */
@@ -79,7 +78,7 @@ main { padding-bottom: 120px; }
 a:hover .draw, a:focus-visible .draw, .draw:hover { background-size: 100% 1px; }
 
 /* ---- Home: two heatmaps ---- */
-.site:has(+ main > .activity) { padding-block: 24px 28px; }
+.site:has(+ main > .activity) { margin-bottom: 28px; }
 .activity { position: relative; margin-bottom: 32px; }
 .range-toggle {
   position: absolute; right: 0; top: 0; z-index: 1;
@@ -202,8 +201,8 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 
 @media (max-width: 600px) {
   body { font-size: 16px; }
-  .site { padding-top: 30px; padding-bottom: 56px; }
-  .site:has(+ main > .activity) { padding-block: 16px 32px; }
+  .site { padding-top: 16px; margin-bottom: 56px; }
+  .site:has(+ main > .activity) { margin-bottom: 32px; }
   .mottos { position: absolute; left: 0; top: calc(100% - 4px); width: calc(100vw - 48px); font-size: 13px; line-height: 1.25; }
   .site nav { gap: 22px; font-size: 16px; }
   /* Keep the section mark above the text until the shared line fades out. */

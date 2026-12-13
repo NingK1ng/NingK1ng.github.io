@@ -15,6 +15,7 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style is:inline>@view-transition { navigation: auto; }</style>
     <title>{title ? `${title} · Ning` : 'Ning'}</title>
     <meta name="description" content={description} />
     <meta name="theme-color" content="#FFFFFF" />
@@ -47,15 +48,44 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
       <slot />
     </main>
     <script is:inline>
-      // The two links share one space beside Ning. Only the active line can occupy it.
-      const hideMotto = () => document.querySelector('.motto.open')?.classList.remove('open');
+      // Only a click on the Fiction link starts a hold. Consume the click on the next page.
+      const fictionMotto = document.getElementById('fiction-motto');
+      const fictionClick = 'motto:fiction-click';
+      let fictionTimer;
+      const showMotto = (motto) => {
+        const visible = motto || (fictionTimer && fictionMotto);
+        for (const line of document.querySelectorAll('.mottos .motto')) {
+          line.classList.toggle('open', line === visible);
+        }
+      };
+      const endFictionHold = () => {
+        clearTimeout(fictionTimer);
+        fictionTimer = undefined;
+        fictionMotto.classList.remove('open');
+      };
+      const holdFiction = () => {
+        clearTimeout(fictionTimer);
+        fictionTimer = setTimeout(endFictionHold, 10_000);
+        showMotto(fictionMotto);
+      };
+      const dismissMottos = () => {
+        endFictionHold();
+        showMotto(null);
+      };
+      try {
+        const pending = sessionStorage.getItem(fictionClick);
+        if (pending) {
+          sessionStorage.removeItem(fictionClick);
+          if (location.pathname === '/fiction/' && !location.hash && Date.now() < Number(pending)) holdFiction();
+        }
+      } catch { /* Storage may be disabled. Same-page clicks and hover still work. */ }
+
       for (const link of document.querySelectorAll('.site a[aria-describedby]')) {
         const motto = document.getElementById(link.getAttribute('aria-describedby'));
-        const show = () => {
-          hideMotto();
-          motto.classList.add('open');
+        const show = () => showMotto(motto);
+        const hide = () => {
+          if (motto.classList.contains('open')) showMotto(null);
         };
-        const hide = () => motto.classList.remove('open');
         link.addEventListener('pointerenter', (event) => {
           if (event.pointerType !== 'touch') show();
         });
@@ -66,21 +96,31 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
           if (link.matches(':focus-visible')) show();
         });
         link.addEventListener('blur', hide);
-        // On touchscreens, keep the first tap for navigation and tap again to reveal.
         link.addEventListener('click', (event) => {
-          if (location.pathname === link.pathname && matchMedia('(hover: none)').matches && event.detail) {
+          if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+          if (motto === fictionMotto) {
+            if (location.pathname === link.pathname) {
+              event.preventDefault();
+              holdFiction();
+            } else {
+              try { sessionStorage.setItem(fictionClick, String(Date.now() + 30_000)); } catch {}
+            }
+          } else if (location.pathname === link.pathname && matchMedia('(hover: none)').matches && event.detail) {
             event.preventDefault();
             if (motto.classList.contains('open')) hide();
             else show();
           }
         });
       }
-      window.addEventListener('pagehide', hideMotto);
+      window.addEventListener('pagehide', dismissMottos);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) dismissMottos();
+      });
       document.addEventListener('pointerdown', (event) => {
-        if (!event.target.closest('.site a[aria-describedby]')) hideMotto();
+        if (!event.target.closest('.site a[aria-describedby]')) dismissMottos();
       });
       document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') hideMotto();
+        if (event.key === 'Escape') dismissMottos();
       });
     </script>
   </body>
