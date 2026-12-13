@@ -32,14 +32,18 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
         <a href="/" class="name" aria-describedby="motto">Ning</a>
         <div class="mottos" lang="en">
           <span class="motto" id="motto">I make human slop instead of AI slop.</span>
-          <span class="motto" id="fiction-motto">
+          <span class="motto column-motto" id="science-motto">
+            <span>Do you miss the days when humans wrote blogs?</span>
+            <span lang="zh-CN">你怀念人类博客吗？</span>
+          </span>
+          <span class="motto column-motto" id="fiction-motto">
             <span>I map the borders of a borderless imagination</span>
             <span lang="zh-CN">我探索想象力不存在的边界</span>
           </span>
         </div>
       </div>
       <nav lang="en" aria-label="Columns">
-        <a href="/science/" class:list={{ here: section === 'science' }} aria-current={section === 'science' ? 'page' : undefined}>Science{section === 'science' && <span class="dot" />}</a>
+        <a href="/science/" aria-describedby="science-motto" class:list={{ here: section === 'science' }} aria-current={section === 'science' ? 'page' : undefined}>Science{section === 'science' && <span class="dot" />}</a>
         <a href="/fiction/" aria-describedby="fiction-motto" class:list={{ here: section === 'fiction' }} aria-current={section === 'fiction' ? 'page' : undefined}>Fiction{section === 'fiction' && <span class="dot" />}</a>
         <a href={section === 'fiction' ? '/write/fiction/?new' : '/write/?new'} class="new" aria-label="New note" title="New note"><span aria-hidden="true"></span></a>
       </nav>
@@ -105,7 +109,7 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
             } else {
               try { sessionStorage.setItem(fictionClick, String(Date.now() + 30_000)); } catch {}
             }
-          } else if (location.pathname === link.pathname && matchMedia('(hover: none)').matches && event.detail) {
+          } else if (link.classList.contains('name') && location.pathname === link.pathname && matchMedia('(hover: none)').matches && event.detail) {
             event.preventDefault();
             if (motto.classList.contains('open')) hide();
             else show();

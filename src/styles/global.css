@@ -62,9 +62,9 @@ main { padding-bottom: 120px; }
 }
 .motto.open { clip-path: inset(0 -2px 0 0); opacity: 1; transform: none; }
 .mottos:has(.open) .motto:not(.open) { transition: none; }
-#fiction-motto { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: .85em; }
-#fiction-motto [lang="zh-CN"] { line-height: 1.25; }
-#fiction-motto [lang="zh-CN"]::before {
+.column-motto { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: .85em; }
+.column-motto [lang="zh-CN"] { line-height: 1.25; }
+.column-motto [lang="zh-CN"]::before {
   content: ""; display: inline-block; vertical-align: -.06em; margin-right: .85em;
   width: 1.5px; height: .88em; background: var(--seal);
 }
