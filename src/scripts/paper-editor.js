@@ -21,9 +21,15 @@ const GAP = 24;
 const A4 = 297 / 210;
 const MIN_SPREAD_WIDTH = 980;
 const MAX_PAGE_WIDTH = 790;
+const ZOOM_KEY = 'write:paper-zoom';
+const MIN_ZOOM = 30;
+const MAX_ZOOM = 200;
+const ZOOM_STEP = 10;
 
 export async function createPaperEditor(area, { initial, initialVoice, onChange, onTyped, onFiles, imageURL, onRefused, desktop = false }) {
   const viewport = area.querySelector('.paper-viewport');
+  const surface = area.querySelector('.paper-surface');
+  const desk = area.closest('.desk');
   const track = area.querySelector('.paper-track');
   const frames = area.querySelector('.paper-frames');
   const root = area.querySelector('#editor');
@@ -37,6 +43,9 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   let view;
   let width = 0;
   let inset = 0;
+  let zoom = 100;
+  let step = 0;
+  let areaWidth = 0;
   let visible = 1;
   let pages = 1;
   let pendingFrame = 0;
@@ -46,6 +55,40 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   let voiceDay;
   let parsingDictation = false;
   const voiceKey = new PluginKey('voiceInput');
+
+  // The native editor shares the pagination code but has its own toolbar.
+  if (surface && desk) {
+    const zoomOut = desk.querySelector('#zoom-out');
+    const zoomIn = desk.querySelector('#zoom-in');
+    function setZoom(value) {
+      zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+      zoomOut.disabled = zoom <= MIN_ZOOM;
+      zoomIn.disabled = zoom >= MAX_ZOOM;
+      zoomOut.title = `Zoom out · ${zoom}%`;
+      zoomIn.title = `Zoom in · ${zoom}%`;
+      area.classList.toggle('compact', zoom < 90);
+    }
+    const saved = Number(localStorage.getItem(ZOOM_KEY));
+    setZoom(saved >= MIN_ZOOM && saved <= MAX_ZOOM && saved % ZOOM_STEP === 0 ? saved : 100);
+    for (const [button, delta] of [[zoomOut, -ZOOM_STEP], [zoomIn, ZOOM_STEP]]) {
+      button.addEventListener('mousedown', event => event.preventDefault());
+      button.addEventListener('click', () => {
+        setZoom(zoom + delta);
+        schedule();
+        try { localStorage.setItem(ZOOM_KEY, String(zoom)); } catch { /* Session only. */ }
+      });
+    }
+  }
+
+  function firstPage() {
+    if (!step) return 0;
+    // An enlarged page can be wider than the viewport. Panning to its
+    // right edge should not advance the page number.
+    const index = visible === 1
+      ? Math.floor((viewport.scrollLeft + viewport.clientWidth / 2) / step)
+      : Math.round(viewport.scrollLeft / step);
+    return Math.max(0, Math.min(index, pages - visible));
+  }
 
   function schedule(follow = false) {
     revealCaret ||= follow;
@@ -57,8 +100,9 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     const follow = revealCaret;
     revealCaret = false;
     if (!view || !area.clientWidth) return;
-    const capacity = area.clientWidth >= (desktop ? 790 : MIN_SPREAD_WIDTH) ? 2 : 1;
-    const target = Math.floor(Math.min(MAX_PAGE_WIDTH, (area.clientWidth - GAP * (capacity - 1)) / capacity));
+    areaWidth = area.clientWidth;
+    const capacity = areaWidth >= (desktop ? 790 : MIN_SPREAD_WIDTH) ? 2 : 1;
+    const target = Math.floor(Math.min(MAX_PAGE_WIDTH, (areaWidth - GAP * (capacity - 1)) / capacity));
     if (target !== width) {
       width = target;
       inset = Math.round(Math.max(20, Math.min(48, width * 0.065)));
@@ -69,29 +113,46 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     }
 
     // One contenteditable flows through CSS columns. Cursor, undo and IME stay in one document.
-    const step = width + GAP;
+    const stride = width + GAP;
     const columnWidth = width - 2 * inset;
-    pages = Math.max(1, 1 + Math.round((view.dom.scrollWidth - columnWidth) / step));
-    visible = Math.min(capacity, pages);
-    track.style.width = (pages * step - GAP) + 'px';
-    viewport.style.width = (visible * step - GAP) + 'px';
+    pages = Math.max(1, 1 + Math.round((view.dom.scrollWidth - columnWidth) / stride));
+    const first = firstPage();
+    const previousVisible = visible;
+    const scale = zoom / 100;
+    const resized = step !== stride * scale;
+    step = stride * scale;
+    visible = pages > 1 && (2 * width + GAP) * scale <= areaWidth ? 2 : 1;
+    const trackWidth = pages * stride - GAP;
+    track.style.width = trackWidth + 'px';
+    viewport.style.width = (visible * stride - GAP) * scale + 'px';
+    if (surface) {
+      // Scale after column layout, including math, images and the title.
+      track.style.transform = zoom === 100 ? '' : `scale(${scale})`;
+      surface.style.width = trackWidth * scale + 'px';
+      surface.style.height = Math.round(width * A4) * scale + 'px';
+      desk?.style.setProperty('--span', (Math.min(capacity, pages) * stride - GAP) + 'px');
+    }
     while (frames.children.length < pages) frames.append(document.createElement('div'));
     while (frames.children.length > pages) frames.lastElementChild.remove();
 
-    if (follow && view.hasFocus() && !view.composing) {
+    if (resized) viewport.scrollLeft = Math.min(first, pages - visible) * step;
+    if ((follow || resized) && view.hasFocus() && !view.composing) {
       const caret = view.coordsAtPos(view.state.selection.head);
-      const page = Math.max(0, Math.min(pages - 1,
-        Math.floor((caret.left - track.getBoundingClientRect().left) / step)));
-      const first = Math.floor(viewport.scrollLeft / step + 0.01);
-      if (page < first || page >= first + visible) {
-        viewport.scrollLeft = Math.max(0, Math.min(page, pages - visible)) * step;
+      const trackLeft = track.getBoundingClientRect().left;
+      const page = Math.max(0, Math.min(pages - 1, Math.floor((caret.left - trackLeft) / step)));
+      if (follow || (page >= first && page < first + previousVisible)) {
+        const bounds = viewport.getBoundingClientRect();
+        if (caret.left < bounds.left || caret.right > bounds.right) {
+          const offset = Math.max(0, caret.right - trackLeft - page * step - bounds.width + 12);
+          viewport.scrollLeft = Math.min(page, pages - visible) * step + offset;
+        }
       }
     }
     updateNavigation();
   }
 
   function updateNavigation() {
-    const first = Math.round(viewport.scrollLeft / (width + GAP)) + 1;
+    const first = firstPage() + 1;
     const last = Math.min(first + visible - 1, pages);
     controls.hidden = pages <= 1;
     counter.textContent = first === last ? `${first} / ${pages}` : `${first}–${last} / ${pages}`;
@@ -100,9 +161,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   }
 
   function turn(direction) {
-    const step = width + GAP;
-    const first = Math.round(viewport.scrollLeft / step);
-    viewport.scrollLeft = Math.max(0, Math.min(first + direction * visible, pages - visible)) * step;
+    viewport.scrollLeft = Math.max(0, Math.min(firstPage() + direction * visible, pages - visible)) * step;
     updateNavigation();
   }
 
@@ -228,7 +287,9 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   back.addEventListener('click', () => turn(-1));
   forward.addEventListener('click', () => turn(1));
   root.addEventListener('compositionend', () => schedule(true));
-  new ResizeObserver(() => schedule(true)).observe(area);
+  new ResizeObserver(() => {
+    if (area.clientWidth !== areaWidth) schedule(true);
+  }).observe(area);
   document.fonts.ready.then(() => schedule(true));
   schedule(true);
 

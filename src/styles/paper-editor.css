@@ -12,7 +12,9 @@
 }
 
 .paper-viewport { max-width: 100%; width: var(--paper-width); overflow-x: auto; overflow-y: hidden; margin: 0 auto; }
-.paper-track { width: var(--paper-width); height: var(--paper-height); position: relative; }
+/* Clip the unscaled layout box so only the displayed pages contribute to scrolling. */
+.paper-surface { overflow: clip; }
+.paper-track { width: var(--paper-width); height: var(--paper-height); position: relative; transform-origin: top left; }
 .paper-frames { position: absolute; inset: 0; display: flex; gap: var(--paper-gap); pointer-events: none; }
 .paper-frames > div { flex: 0 0 var(--paper-width); border: 1px solid var(--line); background: var(--paper); }
 
@@ -29,6 +31,7 @@
   display: flex; align-items: center; gap: 12px; padding: 0 8px; background: var(--paper);
 }
 .paper-navigation[hidden] { display: none; }
+.paper-area.compact .paper-navigation { position: relative; top: 0; width: max-content; }
 .paper-navigation button { padding: 3px 7px; color: var(--ink); }
 .paper-navigation button:disabled { color: var(--faint); cursor: default; }
 
