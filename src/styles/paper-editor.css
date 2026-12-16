@@ -5,7 +5,8 @@
   --paper-height: 1100px;
   --paper-inset: 46px;
   --paper-gap: 24px;
-  --paper-top: 102px;
+  --paper-top: 34px;
+  --paper-title-space: 68px;
   --paper-text-width: calc(var(--paper-width) - 2 * var(--paper-inset));
   --paper-text-height: calc(var(--paper-height) - var(--paper-top) - var(--paper-inset));
   position: relative;
@@ -19,7 +20,7 @@
 .paper-frames > div { flex: 0 0 var(--paper-width); border: 1px solid var(--line); background: var(--paper); }
 
 .paper-area .title {
-  position: absolute; top: 34px; left: var(--paper-inset); width: var(--paper-text-width);
+  position: absolute; z-index: 1; top: var(--paper-top); left: var(--paper-inset); width: var(--paper-text-width);
   border: 0; outline: 0; padding: 4px 0 10px; border-bottom: 1px solid var(--line);
   font: 26px/1.45 var(--serif); color: var(--ink); background: none;
 }
@@ -54,11 +55,15 @@
   font: 17px/1.8 var(--text); color: var(--ink); caret-color: var(--seal);
   overflow-wrap: anywhere;
 }
+/* Flow the title space once in the first column, outside the editable document. */
+.paper-area .milkdown .ProseMirror::before {
+  content: ""; display: block; height: var(--paper-title-space); pointer-events: none;
+}
 .paper-area .milkdown .ProseMirror :is(h1, h2, h3) { line-height: 1.45; font-weight: 500; margin: .8em 0 .3em; }
 .paper-area .milkdown .ProseMirror p { margin: 0 0 .75em; }
 .paper-area .milkdown .ProseMirror > :first-child { margin-top: 0; }
 .paper-area .milkdown .ProseMirror img {
-  max-width: 100%; max-height: calc(var(--paper-text-height) - 40px);
+  max-width: 100%; max-height: calc(var(--paper-text-height) - var(--paper-title-space) - 40px);
   object-fit: contain; vertical-align: middle; break-inside: avoid;
 }
 .paper-area .milkdown .ProseMirror .milkdown-code-block:has(.katex-display) { break-inside: avoid; }
