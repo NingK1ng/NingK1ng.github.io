@@ -1,4 +1,5 @@
 import { installMathSwitch } from './math-switch.js';
+import { addPaperFormats, bindPaperFormats } from './paper-format.js';
 import { CrepeBuilder } from '@milkdown/crepe/builder';
 import { codeMirror } from '@milkdown/crepe/feature/code-mirror';
 import { latex } from '@milkdown/crepe/feature/latex';
@@ -198,6 +199,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   crepe.editor.use($remark('displayMathLayout', () => () =>
     (tree, file) => layoutMath(tree, file, parsingDictation)));
   crepe.addFeature(latex);
+  addPaperFormats(crepe.editor);
   crepe.editor
     .config((ctx) => {
       ctx.update(editorViewOptionsCtx, (previous) => ({
@@ -267,6 +269,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   await crepe.create();
   view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
   installMathSwitch(view, () => replacing || Boolean(voiceInput));
+  const resetFormat = bindPaperFormats(view, desk, () => replacing || Boolean(voiceInput) || area.inert);
   const parse = value => crepe.editor.action(ctx => ctx.get(parserCtx)(value));
   function applyVoice(voice) {
     if (!voice) return;
@@ -298,6 +301,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     get voice() { return captureVoice(view.state.doc); },
     matchVoice(value, voice) { return voice ? matchVoiceToDocument(parse(value), voice) : null; },
     load(value, voice) {
+      resetFormat();
       resetTyping();
       replacing = true;
       try {

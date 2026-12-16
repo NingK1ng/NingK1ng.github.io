@@ -33,6 +33,8 @@ export const continuationOf = (first, day) => '续-' + (first.slice(0, 4) === da
 /** Markdown reduced to the words a person wrote: code, formulas, images and link targets removed. */
 function prose(markdown) {
   return markdown
+    .replace(/<\/?mark>/g, '')
+    .replace(/^[ \t]*(?:>[ \t]*)+\[!box\][ \t]*$/gm, '')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/\$\$[\s\S]*?\$\$/g, ' ')
     .replace(/\$[^$\n]+\$/g, ' ')

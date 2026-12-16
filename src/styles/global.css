@@ -12,6 +12,7 @@
   --line: #ECECE7;
   --empty: #EEEFEB;
   --seal: #B0412E;
+  --highlight: #FFF09C;
   /* Each step mixes the full colour into white by a quarter. */
   --science-1: #C7D3E2; --science-2: #8FA7C6; --science-3: #577AA9; --science-4: #1F4E8C;
   --fiction-1: #EBCFCB; --fiction-2: #D8A097; --fiction-3: #C47062; --fiction-4: #B0412E;
@@ -179,6 +180,13 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 .text { white-space: pre-wrap; overflow-wrap: break-word; }
 .prose { overflow-wrap: break-word; }
 .prose, .text { font-family: var(--text); }
+:is(.prose, .paper-area .ProseMirror) mark { background: var(--highlight); color: inherit; }
+:is(.prose, .paper-area .ProseMirror) .writer-box {
+  border: 1px solid #BFC2BA; padding: .65em 1em; margin: .8em 0;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+:is(.prose, .paper-area .milkdown .ProseMirror) .writer-box > :first-child { margin-top: 0; }
+:is(.prose, .paper-area .milkdown .ProseMirror) .writer-box > :last-child { margin-bottom: 0; }
 /* Formulas in Times New Roman too; KaTeX keeps its own faces only for large delimiters and symbols. */
 .katex, .katex .mathrm, .katex .textrm, .katex .mathbf { font-family: "Times New Roman", Times, serif; }
 .katex .mathnormal, .katex .mathit { font-family: "Times New Roman", Times, serif; font-style: italic; }
