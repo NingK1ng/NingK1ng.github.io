@@ -296,8 +296,43 @@ async function checkPaper(origin) {
   assert.equal(short.height, base.height - 250);
   assert.equal(short.overflow, 0);
   assert.deepEqual(short.scroll, [0, 0]);
+
+  const mode = page.locator('#paper-mode');
+  const paragraph = page.locator('.ProseMirror > p').nth(passage);
+  const inView = p => {
+    const r = p.getBoundingClientRect();
+    const view = p.closest('.paper-viewport').getBoundingClientRect();
+    return r.left >= view.left && r.left < view.right && r.bottom > view.top && r.top < view.bottom;
+  };
+  await mode.click();
+  const vertical = await layout();
+  assert.equal(vertical.pages, 1);
+  assert.equal(vertical.overflow, 0);
+  assert(vertical.scroll[1] > 0 && await paragraph.evaluate(inView));
+  assert.equal(await page.locator('.paper-navigation').isVisible(), false);
+  const viewport = page.locator('.paper-viewport');
+  await viewport.hover();
+  await page.mouse.wheel(0, 310);
+  await page.waitForFunction(top => document.querySelector('.paper-viewport').scrollTop > top, vertical.scroll[1]);
+  const current = await page.locator('.ProseMirror > p').evaluateAll(nodes => nodes.findIndex(p =>
+    p.getBoundingClientRect().top >= p.closest('.paper-viewport').getBoundingClientRect().top));
+  const active = page.locator('.ProseMirror > p').nth(current);
+  await active.click();
+  await mode.click();
+  assert.equal((await layout()).pages, short.pages);
+  assert(await active.evaluate(inView));
+  await page.keyboard.insertText('续写');
+  assert((await active.innerText()).includes('续写'));
+  await mode.click();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  assert(!(await active.innerText()).includes('续写'));
+  await page.reload();
+  await page.locator('.paper-area.is-scrolling .ProseMirror').waitFor();
+  assert.equal(await mode.getAttribute('aria-pressed'), 'true');
+  await mode.click();
+  await page.locator('.page-forward').waitFor();
   await page.close();
-  console.log('Responsive writing sheets and font zoom OK');
+  console.log('Responsive writing sheets, font zoom, scrolling, selection and undo OK');
 }
 
 // A tiny in-memory Git Data API. The site sees a full first project, room

@@ -25,6 +25,7 @@ const A4 = 297 / 210;
 const MIN_SPREAD_WIDTH = 980;
 const MAX_PAGE_WIDTH = 790;
 const ZOOM_KEY = 'write:paper-zoom';
+const MODE_KEY = 'write:paper-mode';
 const MIN_ZOOM = 30;
 const MAX_ZOOM = 200;
 const ZOOM_STEP = 10;
@@ -49,6 +50,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   let inset = 0;
   let zoom = 100;
   let appliedZoom = 100;
+  let scrolling = false;
   let step = 0;
   let areaWidth = 0;
   let visible = 1;
@@ -64,6 +66,21 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
 
   // The native editor shares the pagination code but has its own toolbar.
   if (surface && desk) {
+    const mode = desk.querySelector('#paper-mode');
+    if (mode && !desktop) {
+      function setMode(value) {
+        scrolling = value;
+        mode.setAttribute('aria-pressed', String(scrolling));
+        mode.title = scrolling ? 'Paginated view' : 'Continuous scrolling';
+      }
+      setMode(localStorage.getItem(MODE_KEY) === 'scroll');
+      mode.addEventListener('mousedown', event => event.preventDefault());
+      mode.addEventListener('click', () => {
+        setMode(!scrolling);
+        schedule();
+        try { localStorage.setItem(MODE_KEY, scrolling ? 'scroll' : 'pages'); } catch { /* Session only. */ }
+      });
+    }
     const zoomOut = desk.querySelector('#zoom-out');
     const zoomIn = desk.querySelector('#zoom-in');
     function setZoom(value) {
@@ -102,8 +119,16 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
 
   // Keep the current passage in sight across a reflow. The caret may still
   // belong to an earlier page after the author has turned a few pages.
-  function readingPosition(first) {
+  function readingPosition(first, vertical) {
     if (!step || view.composing) return null;
+    if (vertical) {
+      const box = viewport.getBoundingClientRect();
+      const head = view.state.selection.head;
+      const caret = view.hasFocus() && view.coordsAtPos(head);
+      if (caret && caret.top >= box.top && caret.top < box.bottom) return head;
+      if (!viewport.scrollTop) return 0;
+      return view.posAtCoords({ left: box.left + inset + 5, top: box.top + 15 * appliedZoom / 100 })?.pos;
+    }
     if (view.hasFocus()) {
       const head = view.state.selection.head;
       const page = pageAt(head);
@@ -127,14 +152,21 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     revealCaret = false;
     if (!view || !area.clientWidth) return;
     areaWidth = area.clientWidth;
-    const capacity = areaWidth >= (desktop ? 790 : MIN_SPREAD_WIDTH) ? 2 : 1;
+    const capacity = !scrolling && areaWidth >= (desktop ? 790 : MIN_SPREAD_WIDTH) ? 2 : 1;
     const target = Math.floor(Math.min(MAX_PAGE_WIDTH, (areaWidth - GAP * (capacity - 1)) / capacity));
     const available = desktop ? Math.round(target * A4) : viewport.clientHeight;
     if (!available) return;
     const first = firstPage();
-    const resized = target !== width || available !== height || zoom !== appliedZoom;
+    const wasScrolling = area.classList.contains('is-scrolling');
+    const switching = scrolling !== wasScrolling;
+    const resized = switching || target !== width || available !== height || zoom !== appliedZoom;
     if (follow) passage = null;
-    const anchor = resized && !desktop ? readingPosition(first) : null;
+    const anchor = resized && !desktop ? readingPosition(first, wasScrolling) : null;
+    const offset = scrolling && anchor != null ? view.coordsAtPos(anchor).top - viewport.getBoundingClientRect().top : 0;
+    if (switching) {
+      passage = null;
+      area.classList.toggle('is-scrolling', scrolling);
+    }
     if (target !== width) {
       width = target;
       inset = Math.round(Math.max(20, Math.min(48, width * 0.065)));
@@ -155,7 +187,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     typesetOffscreenMath(view);
     const stride = width + GAP;
     const columnWidth = width - 2 * inset;
-    pages = Math.max(1, 1 + Math.round((view.dom.scrollWidth - columnWidth) / stride));
+    pages = scrolling ? 1 : Math.max(1, 1 + Math.round((view.dom.scrollWidth - columnWidth) / stride));
     step = stride;
     visible = Math.min(capacity, pages);
     const trackWidth = pages * stride - GAP;
@@ -163,14 +195,22 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     viewport.style.width = (visible * stride - GAP) + 'px';
     if (surface) {
       surface.style.width = trackWidth + 'px';
-      surface.style.height = height + 'px';
+      surface.style.height = scrolling ? '' : height + 'px';
       desk?.style.setProperty('--span', viewport.style.width);
     }
     while (frames.children.length < pages) frames.append(document.createElement('div'));
     while (frames.children.length > pages) frames.lastElementChild.remove();
 
+    if (scrolling) {
+      controls.hidden = true;
+      if (anchor != null) {
+        const top = view.coordsAtPos(anchor).top - viewport.getBoundingClientRect().top;
+        viewport.scrollTop += top - Math.min(offset, Math.max(0, height - 40));
+      }
+      return;
+    }
     let targetPage = Math.min(first, pages - visible);
-    const pos = follow && view.hasFocus() && !view.composing ? view.state.selection.head : anchor;
+    const pos = !switching && follow && view.hasFocus() && !view.composing ? view.state.selection.head : anchor;
     if (pos != null) {
       const page = pageAt(pos);
       if (page < targetPage || page >= targetPage + visible) targetPage = Math.min(page, pages - visible);
@@ -181,6 +221,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   }
 
   function updateNavigation() {
+    if (scrolling) return;
     const first = firstPage() + 1;
     const last = Math.min(first + visible - 1, pages);
     controls.hidden = pages <= 1;
@@ -351,6 +392,8 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
         markdown = value;
         applyVoice(voice);
         viewport.scrollLeft = 0;
+        viewport.scrollTop = 0;
+        passage = null;
       } finally {
         replacing = false;
       }

@@ -87,6 +87,19 @@ html:has(.wide .write[data-state="ready"]) { overflow: clip; overscroll-behavior
 .paper-area .milkdown .ProseMirror::before {
   content: ""; display: block; height: var(--paper-title-space); pointer-events: none;
 }
+/* Keep the same editable document, with the title and the paper edges
+   flowing vertically inside the viewport. The toolbar stays put. */
+.paper-area.is-scrolling {
+  & .paper-viewport { overflow: hidden auto; }
+  & .paper-track {
+    height: auto; min-height: var(--paper-height);
+    padding: var(--paper-top) var(--paper-inset) var(--paper-bottom);
+  }
+  & #editor { position: relative; inset: auto; height: auto; }
+  & .milkdown .ProseMirror { columns: auto; height: auto; min-height: var(--paper-text-height); }
+  & .paper-image { max-width: 100%; }
+  & .milkdown .ProseMirror img { max-height: none; }
+}
 .paper-area .milkdown .ProseMirror :is(h1, h2, h3) { line-height: 1.45; font-weight: 500; margin: .8em 0 .3em; }
 .paper-area .milkdown .ProseMirror p { margin: 0 0 .75em; }
 .paper-area .milkdown .ProseMirror > :first-child { margin-top: 0; }
