@@ -43,14 +43,17 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   let replacing = false;
   let view;
   let width = 0;
+  let height = 0;
   let inset = 0;
   let zoom = 100;
+  let appliedZoom = 100;
   let step = 0;
   let areaWidth = 0;
   let visible = 1;
   let pages = 1;
   let pendingFrame = 0;
   let revealCaret = false;
+  let passage;
   let voiceInput;
   let voicePreview;
   let voiceDay;
@@ -67,7 +70,6 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
       zoomIn.disabled = zoom >= MAX_ZOOM;
       zoomOut.title = `Zoom out · ${zoom}%`;
       zoomIn.title = `Zoom in · ${zoom}%`;
-      area.classList.toggle('compact', zoom < 90);
     }
     const saved = Number(localStorage.getItem(ZOOM_KEY));
     setZoom(saved >= MIN_ZOOM && saved <= MAX_ZOOM && saved % ZOOM_STEP === 0 ? saved : 100);
@@ -83,17 +85,38 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
 
   function firstPage() {
     if (!step) return 0;
-    // An enlarged page can be wider than the viewport. Panning to its
-    // right edge should not advance the page number.
-    const index = visible === 1
-      ? Math.floor((viewport.scrollLeft + viewport.clientWidth / 2) / step)
-      : Math.round(viewport.scrollLeft / step);
-    return Math.max(0, Math.min(index, pages - visible));
+    return Math.max(0, Math.min(Math.round(viewport.scrollLeft / step), pages - visible));
   }
 
   function schedule(follow = false) {
     revealCaret ||= follow;
     if (!pendingFrame) pendingFrame = desktop ? setTimeout(measure, 16) : requestAnimationFrame(measure);
+  }
+
+  function pageAt(pos) {
+    const left = view.coordsAtPos(pos).left - track.getBoundingClientRect().left;
+    return Math.max(0, Math.min(pages - 1, Math.floor(left / step)));
+  }
+
+  // Keep the current passage in sight across a reflow. The caret may still
+  // belong to an earlier page after the author has turned a few pages.
+  function readingPosition(first) {
+    if (!step || view.composing) return null;
+    if (view.hasFocus()) {
+      const head = view.state.selection.head;
+      const page = pageAt(head);
+      if (page >= first && page < first + visible) return head;
+    }
+    if (passage?.first === first) return passage.pos;
+    if (!first) return 0;
+    // Later columns lie outside the editor's first-column bounding box.
+    const x = track.getBoundingClientRect().left + first * step + inset + 5;
+    const y = view.dom.getBoundingClientRect().top + 15 * appliedZoom / 100;
+    const caret = document.caretPositionFromPoint?.(x, y);
+    if (caret && view.dom.contains(caret.offsetNode)) return view.posAtDOM(caret.offsetNode, caret.offset);
+    const range = document.caretRangeFromPoint?.(x, y);
+    if (range && view.dom.contains(range.startContainer)) return view.posAtDOM(range.startContainer, range.startOffset);
+    return view.posAtCoords({ left: x, top: y })?.pos;
   }
 
   function measure() {
@@ -104,53 +127,53 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     areaWidth = area.clientWidth;
     const capacity = areaWidth >= (desktop ? 790 : MIN_SPREAD_WIDTH) ? 2 : 1;
     const target = Math.floor(Math.min(MAX_PAGE_WIDTH, (areaWidth - GAP * (capacity - 1)) / capacity));
-    // Give the former web footer to the writing surface.
-    const height = Math.round(target * A4) + (desktop ? 0 : 44);
+    const available = desktop ? Math.round(target * A4) : viewport.clientHeight;
+    if (!available) return;
+    const first = firstPage();
+    const resized = target !== width || available !== height || zoom !== appliedZoom;
+    if (follow) passage = null;
+    const anchor = resized && !desktop ? readingPosition(first) : null;
     if (target !== width) {
       width = target;
       inset = Math.round(Math.max(20, Math.min(48, width * 0.065)));
       area.style.setProperty('--paper-width', width + 'px');
-      area.style.setProperty('--paper-height', height + 'px');
       area.style.setProperty('--paper-inset', inset + 'px');
       area.style.setProperty('--paper-gap', GAP + 'px');
+    }
+    if (height !== available) {
+      height = available;
+      area.style.setProperty('--paper-height', height + 'px');
+    }
+    if (appliedZoom !== zoom) {
+      appliedZoom = zoom;
+      area.style.setProperty('--paper-font', (17 * zoom / 100) + 'px');
     }
 
     // One contenteditable flows through CSS columns. Cursor, undo and IME stay in one document.
     const stride = width + GAP;
     const columnWidth = width - 2 * inset;
     pages = Math.max(1, 1 + Math.round((view.dom.scrollWidth - columnWidth) / stride));
-    const first = firstPage();
-    const previousVisible = visible;
-    const scale = zoom / 100;
-    const resized = step !== stride * scale;
-    step = stride * scale;
-    visible = pages > 1 && (2 * width + GAP) * scale <= areaWidth ? 2 : 1;
+    step = stride;
+    visible = Math.min(capacity, pages);
     const trackWidth = pages * stride - GAP;
     track.style.width = trackWidth + 'px';
-    viewport.style.width = (visible * stride - GAP) * scale + 'px';
+    viewport.style.width = (visible * stride - GAP) + 'px';
     if (surface) {
-      // Scale after column layout, including math, images and the title.
-      track.style.transform = zoom === 100 ? '' : `scale(${scale})`;
-      surface.style.width = trackWidth * scale + 'px';
-      surface.style.height = height * scale + 'px';
-      desk?.style.setProperty('--span', (Math.min(capacity, pages) * stride - GAP) + 'px');
+      surface.style.width = trackWidth + 'px';
+      surface.style.height = height + 'px';
+      desk?.style.setProperty('--span', viewport.style.width);
     }
     while (frames.children.length < pages) frames.append(document.createElement('div'));
     while (frames.children.length > pages) frames.lastElementChild.remove();
 
-    if (resized) viewport.scrollLeft = Math.min(first, pages - visible) * step;
-    if ((follow || resized) && view.hasFocus() && !view.composing) {
-      const caret = view.coordsAtPos(view.state.selection.head);
-      const trackLeft = track.getBoundingClientRect().left;
-      const page = Math.max(0, Math.min(pages - 1, Math.floor((caret.left - trackLeft) / step)));
-      if (follow || (page >= first && page < first + previousVisible)) {
-        const bounds = viewport.getBoundingClientRect();
-        if (caret.left < bounds.left || caret.right > bounds.right) {
-          const offset = Math.max(0, caret.right - trackLeft - page * step - bounds.width + 12);
-          viewport.scrollLeft = Math.min(page, pages - visible) * step + offset;
-        }
-      }
+    let targetPage = Math.min(first, pages - visible);
+    const pos = follow && view.hasFocus() && !view.composing ? view.state.selection.head : anchor;
+    if (pos != null) {
+      const page = pageAt(pos);
+      if (page < targetPage || page >= targetPage + visible) targetPage = Math.min(page, pages - visible);
+      if (resized && !desktop) passage = { first: targetPage, pos };
     }
+    if (resized || pos != null) viewport.scrollLeft = targetPage * step;
     updateNavigation();
   }
 
@@ -164,6 +187,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   }
 
   function turn(direction) {
+    passage = null;
     viewport.scrollLeft = Math.max(0, Math.min(firstPage() + direction * visible, pages - visible)) * step;
     updateNavigation();
   }
@@ -292,9 +316,22 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   back.addEventListener('click', () => turn(-1));
   forward.addEventListener('click', () => turn(1));
   root.addEventListener('compositionend', () => schedule(true));
-  new ResizeObserver(() => {
-    if (area.clientWidth !== areaWidth) schedule(true);
-  }).observe(area);
+  const observer = new ResizeObserver(() => {
+    if (area.clientWidth !== areaWidth || (!desktop && viewport.clientHeight !== height)) schedule();
+  });
+  observer.observe(area);
+  if (!desktop) {
+    observer.observe(viewport);
+    // Mobile keyboards can shrink only the visual viewport, leaving dvh unchanged.
+    const screen = window.visualViewport;
+    const fitKeyboard = () => {
+      if (screen?.scale === 1 && screen.height < window.innerHeight) {
+        document.body.style.setProperty('--writer-height', Math.floor(screen.height) + 'px');
+      } else document.body.style.removeProperty('--writer-height');
+    };
+    screen?.addEventListener('resize', fitKeyboard);
+    fitKeyboard();
+  }
   document.fonts.ready.then(() => schedule(true));
   schedule(true);
 

@@ -122,7 +122,11 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
   #trash-list :global(a:hover) { color: var(--seal); }
   #trash-status { color: var(--soft); }
   .write[data-state="locked"] .gate { display: block; max-width: 30rem; animation: rise .75s var(--ease) both; }
-  .write[data-state="ready"] .desk { display: block; animation: rise .75s var(--ease) both; }
+  .write[data-state="ready"] { height: 100%; min-height: 0; }
+  .write[data-state="ready"] .desk {
+    display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); container-type: inline-size;
+    height: 100%; animation: rise .75s var(--ease) both;
+  }
   .gate p { margin: 0 0 14px; }
   .gate-row, .token-row { display: flex; gap: 12px; margin-bottom: 12px; }
   .token-row[hidden] { display: none; }
@@ -145,7 +149,7 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
     /* On phones the name can reveal a line underneath it. */
     :global(body.wide .site) { margin-bottom: 28px; }
   }
-  /* Keep the controls at the unscaled paper width for repeated clicks. */
+  /* Keep the toolbar independent of text size. */
   .bar { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; width: var(--span, 100%); max-width: 100%; margin: 0 auto 8px; min-height: 34px; }
   .where { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
   .count { color: var(--faint); font-variant-numeric: tabular-nums; }
@@ -195,6 +199,11 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
   #sync-error { margin: 6px 11px; color: var(--seal); font: 12px/1.5 var(--sans); }
   #sync-error:empty { display: none; }
 
+  /* In a spread, wrapping the toolbar only on page one can cause an
+     endless switch between one and two pages at the first page break. */
+  @container (width >= 980px) {
+    .bar { container-type: normal; width: auto; min-width: var(--span, 100%); }
+  }
   @container (width < 620px) {
     .where { column-gap: 8px; }
     .actions { gap: 0; }

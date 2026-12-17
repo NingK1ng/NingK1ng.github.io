@@ -1,5 +1,30 @@
 .wide main:has(.paper-area) { max-width: 1652px; }
-.wide main:has(.write[data-state="ready"]) { padding-bottom: 16px; }
+/* Only the open writing desk fills the viewport. Reading, trash and unlock
+   pages keep their normal document scroll. */
+html:has(.wide .write[data-state="ready"]) { overflow: clip; overscroll-behavior: none; }
+.wide:has(.write[data-state="ready"]) {
+  display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  height: var(--writer-height, 100dvh);
+}
+.wide:has(.write[data-state="ready"]) > :is(.site, main) { width: 100%; min-width: 0; }
+.wide main:has(.write[data-state="ready"]) { min-height: 0; padding-bottom: 16px; }
+.write .paper-area {
+  display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  min-height: 0; min-width: 0;
+}
+.write .paper-viewport {
+  min-height: 0; min-width: 0; overscroll-behavior: contain; scrollbar-width: none;
+}
+.write .paper-viewport::-webkit-scrollbar { display: none; }
+
+/* Attachments share one horizontal row below the sheets, regardless of count. */
+.write .editor-videos:not(:empty) {
+  display: flex; gap: 12px; margin: 10px auto 0;
+  max-width: 100%; min-width: 0; height: clamp(82px, 18dvh, 160px);
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+}
+.write .editor-videos .video-frame { flex: none; height: 100%; width: auto; aspect-ratio: 16 / 9; }
+.write .editor-videos video:not(:fullscreen) { height: 100%; max-height: 100%; }
 
 .paper-area {
   --paper-width: min(790px, 100%);
@@ -9,14 +34,13 @@
   --paper-top: 34px;
   --paper-title-space: 68px;
   --paper-text-width: calc(var(--paper-width) - 2 * var(--paper-inset));
-  --paper-text-height: calc(var(--paper-height) - var(--paper-top) - var(--paper-inset));
+  --paper-text-height: calc(var(--paper-height) - var(--paper-top) - var(--paper-bottom, var(--paper-inset)));
   position: relative;
 }
 
 .paper-viewport { max-width: 100%; width: var(--paper-width); overflow-x: auto; overflow-y: hidden; margin: 0 auto; }
-/* Clip the unscaled layout box so only the displayed pages contribute to scrolling. */
 .paper-surface { overflow: clip; }
-.paper-track { width: var(--paper-width); height: var(--paper-height); position: relative; transform-origin: top left; }
+.paper-track { width: var(--paper-width); height: var(--paper-height); position: relative; }
 .paper-frames { position: absolute; inset: 0; display: flex; gap: var(--paper-gap); pointer-events: none; }
 .paper-frames > div { flex: 0 0 var(--paper-width); border: 1px solid var(--line); background: var(--paper); }
 
@@ -33,7 +57,6 @@
   display: flex; align-items: center; gap: 12px; padding: 0 8px; background: var(--paper);
 }
 .paper-navigation[hidden] { display: none; }
-.paper-area.compact .paper-navigation { position: relative; top: 0; width: max-content; }
 .paper-navigation button { padding: 3px 7px; color: var(--ink); }
 .paper-navigation button:disabled { color: var(--faint); cursor: default; }
 
@@ -42,6 +65,7 @@
   width: var(--paper-text-width); height: var(--paper-text-height);
 }
 .paper-area .milkdown {
+  --crepe-base-font-size: var(--paper-font, 17px);
   --crepe-color-background: var(--paper); --crepe-color-surface: var(--paper);
   --crepe-color-on-background: var(--ink); --crepe-color-on-surface: var(--ink);
   --crepe-color-outline: var(--line); --crepe-color-primary: var(--seal);
@@ -53,7 +77,7 @@
   column-width: var(--paper-text-width); column-count: 1; column-fill: auto;
   column-gap: calc(2 * var(--paper-inset) + var(--paper-gap));
   margin: 0; padding: 0; outline: none; overflow: visible;
-  font: 17px/1.8 var(--text); color: var(--ink); caret-color: var(--seal);
+  font: var(--paper-font, 17px)/1.8 var(--text); color: var(--ink); caret-color: var(--seal);
   overflow-wrap: anywhere;
 }
 /* Flow the title space once in the first column, outside the editable document. */
@@ -86,4 +110,13 @@
 .voice-target textarea {
   position: absolute; width: 2px; height: 2px; padding: 0;
   border: 0; opacity: 0; resize: none;
+}
+
+@media (max-height: 540px) {
+  .wide:has(.write[data-state="ready"]) > .site { padding-top: 4px; margin-bottom: 4px; }
+  .wide main:has(.write[data-state="ready"]) { padding-bottom: 6px; }
+  .write .paper-area { --paper-title-space: 44px; --paper-bottom: 10px; }
+  .write .paper-area .title { font-size: 20px; padding: 0 0 4px; }
+  .write .editor-videos:not(:empty) { height: 62px; margin-top: 5px; }
+  .write .editor-videos .video-frame { min-width: 190px; }
 }

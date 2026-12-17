@@ -138,7 +138,12 @@ try {
       assert.ok(video.size > 100);
     }
     await page.setViewportSize({ width: 375, height: 812 });
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.waitForFunction(() => {
+      const sheet = document.querySelector('.paper-frames > div').getBoundingClientRect();
+      const clips = document.getElementById('videos').getBoundingClientRect();
+      return document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight &&
+        sheet.bottom <= clips.top && clips.bottom <= innerHeight;
+    });
     // Replacing the first video with the second must detach the old first clip.
     await page.locator('#videos input').first().setInputFiles(examples[0]);
     await page.waitForFunction(() => document.querySelectorAll('#videos video').length === 1);
@@ -158,11 +163,59 @@ try {
   assert.deepEqual(faults, []);
   assert.deepEqual(blocked, []);
   await context.close();
+  await checkPaper(origin);
   await checkPublication(origin, examples);
 } finally {
   server.close();
   await browser.close();
   await rm(dir, { recursive: true, force: true });
+}
+
+async function checkPaper(origin) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+  await page.addInitScript(() => {
+    localStorage.setItem('write:token', 'local-only');
+    const body = Array.from({ length: 65 }, (_, i) => i + ' 测试段落，修改字号后内容随窗口高度自动向右分页。').join('\n\n');
+    localStorage.setItem('write:draft', JSON.stringify({ body }));
+  });
+  await page.goto(origin + '/write/');
+  await page.locator('.ProseMirror').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const layout = () => page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const sheet = document.querySelector('.paper-frames > div').getBoundingClientRect();
+    const viewport = document.querySelector('.paper-viewport');
+    const font = parseFloat(getComputedStyle(document.querySelector('.ProseMirror')).fontSize);
+    return { font, height: sheet.height, pages: document.querySelector('.paper-frames').childElementCount,
+      bottom: innerHeight - sheet.bottom, overflow: document.documentElement.scrollHeight - innerHeight,
+      scroll: [scrollY, viewport.scrollTop] };
+  });
+  const base = await layout();
+  assert(base.pages > 2 && base.bottom >= 0 && base.bottom < 24);
+  await page.locator('.page-forward').click();
+  const passage = await page.locator('.ProseMirror > p').evaluateAll(nodes => nodes.findIndex(p => {
+    const x = p.getBoundingClientRect().left;
+    return x > 0 && x < innerWidth;
+  }));
+  assert(passage > 0);
+  for (let i = 0; i < 4; i++) await page.locator('#zoom-in').click();
+  const enlarged = await layout();
+  assert(enlarged.font > base.font && enlarged.pages > base.pages);
+  assert.equal(enlarged.height, base.height);
+  assert(await page.locator('.ProseMirror > p').nth(passage).evaluate(p => {
+    const x = p.getBoundingClientRect().left;
+    return x > 0 && x < innerWidth;
+  }));
+  await page.setViewportSize({ width: 1440, height: 650 });
+  await page.mouse.move(420, 380);
+  await page.mouse.wheel(0, 900);
+  const short = await layout();
+  assert.equal(short.height, base.height - 250);
+  assert.equal(short.overflow, 0);
+  assert.deepEqual(short.scroll, [0, 0]);
+  await page.close();
+  console.log('Responsive writing sheets and font zoom OK');
 }
 
 // A tiny in-memory Git Data API. The site sees a full first project, room
@@ -378,6 +431,9 @@ async function checkPublication(origin, examples) {
   // No action in the upload dialog is needed for a writing day. Exercise
   // the same words via the keyboard, clipboard, interim and final dictation.
   const tally = await writer();
+  // The mock relay has no record of today's writing in the static build.
+  const tomorrow = Date.now() + 24 * 3600000;
+  await tally.clock.setFixedTime(tomorrow);
   await tally.route('http://127.0.0.1:19183/voice', route => route.fulfill({
     headers: { 'Access-Control-Allow-Origin': origin },
     json: route.request().postDataJSON()?.action === 'stop'
@@ -386,7 +442,7 @@ async function checkPublication(origin, examples) {
   }));
   await go(tally, '/write/');
   assert.equal(await tally.locator('#forget').count(), 0);
-  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(Date.now() - 4 * 3600000);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(tomorrow - 4 * 3600000);
   const baseline = JSON.parse(shared.get('data/typed-activity.json')).science[day] ?? 0;
   const body = tally.locator('.ProseMirror').first();
   await body.click();
