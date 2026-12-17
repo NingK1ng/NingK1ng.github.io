@@ -203,7 +203,8 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.4em 0; }
 .prose table { border-collapse: collapse; margin: 1.4em 0; font-size: 15px; }
 .prose th, .prose td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; }
-.prose .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+.prose p:has(+ .katex-display) { margin-bottom: .5em; }
+.prose .katex-display { overflow-x: auto; overflow-y: hidden; margin: .5em 0; padding: .25em 0; }
 
 .missing { padding-top: 12vh; }
 

@@ -1,6 +1,7 @@
 import { mathInput } from './math-input.js';
-import { installMathSwitch } from './math-switch.js';
+import { installMathSwitch, typesetOffscreenMath } from './math-switch.js';
 import { addPaperFormats, bindPaperFormats } from './paper-format.js';
+import { paperImage } from './paper-image.js';
 import { CrepeBuilder } from '@milkdown/crepe/builder';
 import { codeMirror } from '@milkdown/crepe/feature/code-mirror';
 import { latex } from '@milkdown/crepe/feature/latex';
@@ -151,6 +152,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     }
 
     // One contenteditable flows through CSS columns. Cursor, undo and IME stay in one document.
+    typesetOffscreenMath(view);
     const stride = width + GAP;
     const columnWidth = width - 2 * inset;
     pages = Math.max(1, 1 + Math.round((view.dom.scrollWidth - columnWidth) / stride));
@@ -250,14 +252,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
         },
       }));
     })
-    .use($view(imageSchema.node, () => node => {
-      const dom = document.createElement('img');
-      dom.src = imageURL(node.attrs.src);
-      dom.alt = node.attrs.alt;
-      dom.title = node.attrs.title;
-      dom.addEventListener('load', () => schedule(true));
-      return { dom };
-    }))
+    .use($view(imageSchema.node, () => paperImage(imageURL, schedule)))
     .use(voiceOriginMark)
     .use(voiceOriginEdits)
     .use($prose(() => new Plugin({
@@ -322,6 +317,12 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     if (area.clientWidth !== areaWidth || (!desktop && viewport.clientHeight !== height)) schedule();
   });
   observer.observe(area);
+  // Mounting, hiding or reopening a math source editor changes the rendered
+  // height without a document edit or a resize of the writing surface.
+  const previews = new MutationObserver(records => {
+    if (records.some(({ target }) => target.matches?.('.milkdown-code-block, .codemirror-host, .preview'))) schedule();
+  });
+  previews.observe(view.dom, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
   if (!desktop) {
     observer.observe(viewport);
     // Mobile keyboards can shrink only the visual viewport, leaving dvh unchanged.

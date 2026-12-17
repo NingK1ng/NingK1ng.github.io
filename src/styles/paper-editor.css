@@ -94,9 +94,47 @@ html:has(.wide .write[data-state="ready"]) { overflow: clip; overscroll-behavior
   max-width: 100%; max-height: calc(var(--paper-text-height) - var(--paper-title-space) - 40px);
   object-fit: contain; vertical-align: middle; break-inside: avoid;
 }
-.paper-area .milkdown .ProseMirror .milkdown-code-block:has(.katex-display) { break-inside: avoid; }
+.paper-area .paper-image {
+  display: inline-block; position: relative; vertical-align: middle; line-height: 0;
+  width: var(--image-width, auto); break-inside: avoid;
+  max-width: min(100%, calc((var(--paper-text-height) - var(--paper-title-space) - 40px) * var(--image-ratio, 1)));
+}
+.paper-area .paper-image > img { display: block; width: 100%; height: auto; }
+.paper-area .paper-image.ProseMirror-selectednode { outline: 1px solid var(--soft); }
+.paper-image .image-size {
+  display: none; position: absolute; right: -12px; bottom: -12px; z-index: 1;
+  width: 24px; height: 24px; place-items: center; cursor: nwse-resize; touch-action: none;
+}
+.paper-image.ProseMirror-selectednode .image-size { display: grid; }
+.paper-image .image-size::before {
+  content: ''; width: 8px; height: 8px; border: 1px solid var(--soft);
+  border-radius: 50%; background: var(--paper);
+}
+.paper-image .image-size:is(:active, :focus-visible)::before { background: var(--soft); }
+/* Give the equation one paragraph gap. Crepe otherwise reserves a whole
+   toolbar row above the preview, even while the controls are invisible. */
+.paper-area .milkdown .ProseMirror .milkdown-code-block:has(.katex-display) {
+  break-inside: avoid; margin: .5em 0; padding: 0;
+}
+.paper-area .milkdown .ProseMirror .milkdown-code-block-placeholder:has(.katex-display) {
+  padding: 0; font: inherit; white-space: normal;
+  & > code { display: block; font: inherit; }
+}
+.paper-area .milkdown .ProseMirror p:has(+ .milkdown-code-block .katex-display) { margin-bottom: .5em; }
+.paper-area .milkdown-code-block:has(.katex-display) > .tools:has(+ .codemirror-host.hidden) {
+  /* Keep the existing copy and edit icons in the margins, clear of wide
+     equations. Editing the source restores the full code toolbar. */
+  position: absolute; inset: 0 calc(1px - var(--paper-inset)); pointer-events: none;
+  & > .language-button, & > .language-picker { display: none; }
+  & > .tools-button-group { width: 100%; justify-content: space-between; }
+  & > .tools-button-group button {
+    pointer-events: auto; width: calc(var(--paper-inset) - 1px); height: 26px;
+    padding: 0; gap: 0; font-size: 0; line-height: 0; color: var(--soft); background: none;
+  }
+  &:focus-within button { opacity: 1; }
+}
 .paper-area .milkdown .ProseMirror .katex-display {
-  overflow-x: auto; overflow-y: hidden; padding: 4px 0;
+  overflow-x: auto; overflow-y: hidden; margin: 0; padding: .25em 0;
 }
 .paper-area .milkdown .ProseMirror pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .paper-area .milkdown .ProseMirror table { width: 100%; table-layout: fixed; border-collapse: collapse; }

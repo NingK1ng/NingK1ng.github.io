@@ -1,7 +1,26 @@
+// A percentage in the optional Markdown title travels with each occurrence
+// of an image. Keep the original link, alt text and human title intact.
+export function imageSize(title = '') {
+  const match = /(?:^| \| )width=(100|[1-9]\d?)%$/.exec(title);
+  return match ? { title: title.slice(0, match.index), width: Number(match[1]) } : { title, width: null };
+}
+
+export function resizedTitle(current, width) {
+  const { title } = imageSize(current);
+  return width == null ? title : [title, 'width=' + width + '%'].filter(Boolean).join(' | ');
+}
+
 // The web editor and published articles read the same Markdown. Only a
 // dedicated first paragraph marks a box. Ordinary quotations stay intact.
 export function remarkWriterFormat() {
   function visit(node) {
+    if (node.type === 'image' && node.title) {
+      const { title, width } = imageSize(node.title);
+      if (width) {
+        node.data ??= {};
+        node.data.hProperties = { ...node.data.hProperties, title: title || null, style: 'width: ' + width + '%' };
+      }
+    }
     if (!node.children) return;
     const children = node.children;
     const first = children[0];

@@ -5,12 +5,30 @@ import remarkParse from 'remark-parse';
 import remarkStringify from 'remark-stringify';
 import remarkMath from 'remark-math';
 import { remarkMathLayout } from '../src/lib/math-layout.js';
-import { remarkWriterFormat, writerFormatHandlers } from '../src/lib/writer-format.js';
+import { imageSize, resizedTitle, remarkWriterFormat, writerFormatHandlers } from '../src/lib/writer-format.js';
 import { inserted, tokens } from '../src/lib/writing.js';
 
 const processor = unified().use(remarkParse).use(remarkMath).use(remarkMathLayout)
   .use(remarkWriterFormat).use(remarkStringify, { handlers: writerFormatHandlers });
 const parse = md => processor.runSync(processor.parse(md), md);
+
+test('image size survives Markdown while the caption, source and writing total stay intact', () => {
+  const original = '示例 ![图](./figure.png "矩阵")';
+  const tree = parse(original);
+  tree.children[0].children[1].title = resizedTitle(resizedTitle('矩阵', 50), 75);
+  const saved = processor.stringify(tree);
+  const image = parse(saved).children[0].children[1];
+  assert.equal(image.url, './figure.png');
+  assert.equal(image.alt, '图');
+  assert.equal(image.title, '矩阵 | width=75%');
+  assert.deepEqual(image.data.hProperties, { title: '矩阵', style: 'width: 75%' });
+  assert.equal(resizedTitle(image.title, null), '矩阵');
+  assert.equal(inserted(original, saved), 0);
+  assert.deepEqual(imageSize('width=100%'), { title: '', width: 100 });
+  for (const title of ['width=101%', 'width=0%', 'width=30%;color:red', '原始 width=50%']) {
+    assert.deepEqual(imageSize(title), { title, width: null });
+  }
+});
 
 test('boxed paragraphs keep links, emphasis, highlights and formulas through a save', () => {
   const md = '> [!box]\n>\n> <mark>**输入**与[输出](/)及 $x$</mark>\n>\n> 第二段。';

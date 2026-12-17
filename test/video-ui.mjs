@@ -207,6 +207,16 @@ async function checkMath(origin) {
       assert.equal(await editor.locator(':scope > p').last().innerText(), '继续正文');
       const source = await editor.locator('.cm-content').allTextContents();
       assert.deepEqual(source, [formula, 'x_i = y_j^2']);
+      const [above, below, inlineHeight, plainHeight] = await display.first().evaluate(async node => {
+        await document.fonts.ready;
+        const block = node.closest('.milkdown-code-block');
+        const math = node.querySelector('.katex-html').getBoundingClientRect();
+        const before = block.previousElementSibling.getBoundingClientRect();
+        const after = block.nextElementSibling.getBoundingClientRect();
+        return [math.top - before.bottom, after.top - math.bottom, before.height, after.height];
+      });
+      assert(above > 0 && above < 17 && Math.abs(above - below) < 1);
+      assert.equal(inlineHeight, plainHeight);
     };
     await verify();
     await page.reload();
@@ -215,6 +225,28 @@ async function checkMath(origin) {
   assert.deepEqual(faults, []);
   await page.close();
   console.log('Keyboard inline and display math, continuation and reload OK');
+}
+
+async function pasteAndResize(page) {
+  await page.keyboard.press('Enter');
+  await page.locator('.ProseMirror').evaluate(async editor => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1000;
+    canvas.height = 500;
+    const blob = await new Promise(resolve => canvas.toBlob(resolve));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([blob], 'figure.png', { type: 'image/png' }));
+    editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  const image = page.locator('.paper-image img');
+  await image.click();
+  const handle = page.locator('.image-size');
+  await handle.hover();
+  const rect = await image.boundingBox();
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2, { steps: 5 });
+  await page.mouse.up();
+  assert.equal(await image.evaluate(el => el.parentElement.style.width), '50%');
 }
 
 async function checkPaper(origin) {
@@ -451,16 +483,22 @@ async function checkPublication(origin, examples) {
     await second.waitForFunction(() => !document.querySelector('.paper-area').inert);
     assert.equal(await second.locator('.ProseMirror').innerText(), body);
     await second.locator('.ProseMirror').fill('第二台设备续写');
+    await pasteAndResize(second);
     await sync(second, 'draft');
     await fresh.goto(origin + column);
     await fresh.locator('li[data-draft] a').filter({ hasText: title }).click();
-    await fresh.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === '第二台设备续写' &&
+    await fresh.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText.trim() === '第二台设备续写' &&
       !document.querySelector('.paper-area').inert);
+    await fresh.waitForFunction(() => document.querySelector('.paper-image img')?.naturalWidth === 1000);
+    const ratio = await fresh.locator('.paper-image').evaluate(el => el.getBoundingClientRect().width / el.parentElement.clientWidth);
+    assert(Math.abs(ratio - 0.5) < 0.005);
     await sync(fresh, 'public');
     const url = await fresh.locator('#view').getAttribute('href');
     assert(url.startsWith(column));
     const path = 'content' + url + 'index.md';
     assert(shared.get(path).toString().includes('第二台设备续写'));
+    assert(shared.get(path).toString().includes('width=50%'));
+    assert([...shared.keys()].some(key => key.startsWith('content' + url + 'img-') && key.endsWith('.png')));
     const editing = await writer();
     await go(editing, editor + '?open=' + url.split('/')[2]);
     await editing.waitForFunction(text => document.querySelector('#title')?.value === text &&

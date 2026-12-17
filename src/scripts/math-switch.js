@@ -1,10 +1,22 @@
 import { Fragment } from '@milkdown/kit/prose/model';
 import { Selection, TextSelection } from '@milkdown/kit/prose/state';
 import { closeHistory } from '@milkdown/kit/prose/history';
+import katex from 'katex';
 
 const inline = n => n?.type.name === 'math_inline';
 const display = n => n?.type.name === 'code_block' && n.attrs.language?.toLowerCase() === 'latex';
 const paragraph = n => n?.type.name === 'paragraph';
+
+// Crepe mounts CodeMirror only near the visible pages and tears it down
+// again off screen. Measure the same typeset math in its lightweight
+// placeholder so neither a tall matrix nor a short equation moves page breaks.
+export function typesetOffscreenMath(view) {
+  for (const code of view.dom.querySelectorAll('.milkdown-code-block-placeholder > code')) {
+    if (code.firstElementChild || !code.textContent) continue;
+    const node = view.state.doc.resolve(view.posAtDOM(code, 0)).parent;
+    if (display(node)) katex.render(node.textContent, code, { displayMode: true, throwOnError: false });
+  }
+}
 
 // Match the outer node, never KaTeX's hidden MathML, its individual glyphs,
 // the source editor, a nested Markdown editor, or the ordinary code toolbar.
