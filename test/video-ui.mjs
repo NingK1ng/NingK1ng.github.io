@@ -186,8 +186,10 @@ async function checkPaper(origin) {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const sheet = document.querySelector('.paper-frames > div').getBoundingClientRect();
     const viewport = document.querySelector('.paper-viewport');
-    const font = parseFloat(getComputedStyle(document.querySelector('.ProseMirror')).fontSize);
+    const editor = document.querySelector('.ProseMirror');
+    const font = parseFloat(getComputedStyle(editor).fontSize);
     return { font, height: sheet.height, pages: document.querySelector('.paper-frames').childElementCount,
+      inset: sheet.bottom - editor.getBoundingClientRect().bottom,
       bottom: innerHeight - sheet.bottom, overflow: document.documentElement.scrollHeight - innerHeight,
       scroll: [scrollY, viewport.scrollTop] };
   });
@@ -211,6 +213,7 @@ async function checkPaper(origin) {
   await page.mouse.move(420, 380);
   await page.mouse.wheel(0, 900);
   const short = await layout();
+  for (const sheet of [base, enlarged, short]) assert(sheet.inset >= 6 && sheet.inset <= 14);
   assert.equal(short.height, base.height - 250);
   assert.equal(short.overflow, 0);
   assert.deepEqual(short.scroll, [0, 0]);

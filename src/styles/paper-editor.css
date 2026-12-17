@@ -9,9 +9,12 @@ html:has(.wide .write[data-state="ready"]) { overflow: clip; overscroll-behavior
 .wide:has(.write[data-state="ready"]) > :is(.site, main) { width: 100%; min-width: 0; }
 .wide main:has(.write[data-state="ready"]) { min-height: 0; padding-bottom: 16px; }
 .write .paper-area {
+  --paper-bottom: 10px;
   display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
   min-height: 0; min-width: 0;
 }
+/* Let a paragraph use the last available line on a writing sheet. */
+.write .paper-area .ProseMirror p { orphans: 1; widows: 1; }
 .write .paper-viewport {
   min-height: 0; min-width: 0; overscroll-behavior: contain; scrollbar-width: none;
 }
@@ -115,7 +118,7 @@ html:has(.wide .write[data-state="ready"]) { overflow: clip; overscroll-behavior
 @media (max-height: 540px) {
   .wide:has(.write[data-state="ready"]) > .site { padding-top: 4px; margin-bottom: 4px; }
   .wide main:has(.write[data-state="ready"]) { padding-bottom: 6px; }
-  .write .paper-area { --paper-title-space: 44px; --paper-bottom: 10px; }
+  .write .paper-area { --paper-title-space: 44px; }
   .write .paper-area .title { font-size: 20px; padding: 0 0 4px; }
   .write .editor-videos:not(:empty) { height: 62px; margin-top: 5px; }
   .write .editor-videos .video-frame { min-width: 190px; }
