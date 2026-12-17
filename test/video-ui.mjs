@@ -164,11 +164,57 @@ try {
   assert.deepEqual(blocked, []);
   await context.close();
   await checkPaper(origin);
+  await checkMath(origin);
   await checkPublication(origin, examples);
 } finally {
   server.close();
   await browser.close();
   await rm(dir, { recursive: true, force: true });
+}
+
+async function checkMath(origin) {
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  const faults = [];
+  page.on('pageerror', error => faults.push(error.message));
+  await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+  await page.addInitScript(() => localStorage.setItem('write:token', 'local-only'));
+  const editor = page.locator('#editor .ProseMirror').first();
+  const inline = editor.locator('[data-type="math_inline"]');
+  const display = editor.locator('.katex-display');
+  const type = text => page.keyboard.type(text);
+  const formula = '\\frac{d\\theta}{dt}=2\\pi(\\Delta\\omega-\\epsilon\\sin\\theta)';
+  for (const section of ['/write/', '/write/fiction/']) {
+    await page.goto(origin + section + '?new');
+    await editor.focus();
+    await type('相位 $x_i$$y_j$，方程为 $$' + formula + '$');
+    assert.equal(await inline.count(), 2);
+    assert.equal(await display.count(), 0);
+    await type('$');
+    await display.waitFor();
+    await type('下一行');
+    await page.keyboard.press('Enter');
+    await type('$$');
+    await page.keyboard.press('Enter');
+    await type('x_i = y_j^2');
+    await page.keyboard.press('Enter');
+    await type('$$继续正文');
+    const verify = async () => {
+      await display.nth(1).waitFor();
+      assert.equal(await display.count(), 2);
+      assert.deepEqual(await inline.evaluateAll(nodes => nodes.map(n => n.dataset.value)), ['x_i', 'y_j']);
+      assert.equal(await editor.locator('.katex-error').count(), 0);
+      assert(!((await editor.textContent()).includes('\uFFFC')));
+      assert.equal(await editor.locator(':scope > p').last().innerText(), '继续正文');
+      const source = await editor.locator('.cm-content').allTextContents();
+      assert.deepEqual(source, [formula, 'x_i = y_j^2']);
+    };
+    await verify();
+    await page.reload();
+    await verify();
+  }
+  assert.deepEqual(faults, []);
+  await page.close();
+  console.log('Keyboard inline and display math, continuation and reload OK');
 }
 
 async function checkPaper(origin) {
@@ -181,6 +227,7 @@ async function checkPaper(origin) {
   });
   await page.goto(origin + '/write/');
   await page.locator('.ProseMirror').waitFor();
+  await page.locator('.paper-frames > div').nth(2).waitFor({ state: 'attached' });
   await page.evaluate(() => document.fonts.ready);
   const layout = () => page.evaluate(async () => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));

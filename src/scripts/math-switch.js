@@ -20,6 +20,36 @@ function hit(view, target) {
   if (inline(node) || display(node)) return { pos, node, dom };
 }
 
+// Typing needs a paragraph to continue into. A double-click instead
+// records the original split so a second double-click can restore it.
+export function insertDisplay(tr, from, to, value, splits) {
+  const $at = tr.doc.resolve(from);
+  const schema = tr.doc.type.schema;
+  const parent = $at.parent;
+  if (!paragraph(parent) || !value?.trim()) return false;
+  const left = parent.content.cut(0, $at.parentOffset);
+  const right = parent.content.cut(to - $at.start());
+  const math = schema.nodes.code_block.create({ language: 'LaTeX' }, schema.text(value));
+  const parts = [];
+  if (left.size) parts.push(parent.copy(left));
+  parts.push(math);
+  if (right.size || !splits) parts.push(parent.copy(right));
+  const container = $at.node(-1);
+  const index = $at.index(-1);
+  // A list item may require a leading paragraph.
+  if (!container.canReplace(index, index + 1, Fragment.fromArray(parts))) {
+    if (left.size) return false;
+    parts.unshift(parent.copy(Fragment.empty));
+    if (!container.canReplace(index, index + 1, Fragment.fromArray(parts))) return false;
+  }
+  splits?.set(math, { left: !!left.size, right: !!right.size, marks: $at.nodeAfter.marks });
+  const start = $at.before();
+  tr.replaceWith(start, $at.after(), parts);
+  const end = start + (parts[0] === math ? 0 : parts[0].nodeSize) + math.nodeSize;
+  tr.setSelection(Selection.near(tr.doc.resolve(end), right.size || !splits ? 1 : -1));
+  return true;
+}
+
 export function installMathSwitch(view, blocked) {
   // Only remember which sentence this editor just split. Stored notes use
   // regular Markdown with no hidden delimiters or metadata.
@@ -30,28 +60,7 @@ export function installMathSwitch(view, blocked) {
     const types = state.schema.nodes;
     const tr = closeHistory(state.tr).setMeta('preserveDictationOrigin', true);
     if (inline(node)) {
-      const parent = $at.parent;
-      if (!paragraph(parent) || !node.attrs.value?.trim()) return false;
-      const left = parent.content.cut(0, $at.parentOffset);
-      const right = parent.content.cut($at.parentOffset + node.nodeSize);
-      const math = types.code_block.create({ language: 'LaTeX' }, state.schema.text(node.attrs.value));
-      const parts = [];
-      if (left.size) parts.push(parent.copy(left));
-      parts.push(math);
-      if (right.size) parts.push(parent.copy(right));
-      const container = $at.node(-1);
-      const index = $at.index(-1);
-      // A list item may require a leading paragraph.
-      if (!container.canReplace(index, index + 1, Fragment.fromArray(parts))) {
-        if (left.size) return false;
-        parts.unshift(parent.copy(Fragment.empty));
-        if (!container.canReplace(index, index + 1, Fragment.fromArray(parts))) return false;
-      }
-      splits.set(math, { left: !!left.size, right: !!right.size, marks: node.marks });
-      const start = $at.before();
-      tr.replaceWith(start, $at.after(), parts);
-      const end = start + (parts[0] === math ? 0 : parts[0].nodeSize) + math.nodeSize;
-      tr.setSelection(Selection.near(tr.doc.resolve(end), right.size ? 1 : -1));
+      if (!insertDisplay(tr, pos, pos + node.nodeSize, node.attrs.value, splits)) return false;
     } else {
       const value = node.textContent;
       if (!value.trim()) return false;

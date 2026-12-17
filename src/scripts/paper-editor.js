@@ -1,3 +1,4 @@
+import { mathInput } from './math-input.js';
 import { installMathSwitch } from './math-switch.js';
 import { addPaperFormats, bindPaperFormats } from './paper-format.js';
 import { CrepeBuilder } from '@milkdown/crepe/builder';
@@ -225,6 +226,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   crepe.editor.use($remark('displayMathLayout', () => () =>
     (tree, file) => layoutMath(tree, file, parsingDictation)));
   crepe.addFeature(latex);
+  crepe.editor.use(mathInput);
   addPaperFormats(crepe.editor);
   crepe.editor
     .config((ctx) => {
