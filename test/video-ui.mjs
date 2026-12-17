@@ -374,6 +374,44 @@ async function checkPublication(origin, examples) {
   }
   assert.deepEqual(requests, []);
   await visitor.close();
+
+  // No action in the upload dialog is needed for a writing day. Exercise
+  // the same words via the keyboard, clipboard, interim and final dictation.
+  const tally = await writer();
+  await tally.route('http://127.0.0.1:19183/voice', route => route.fulfill({
+    headers: { 'Access-Control-Allow-Origin': origin },
+    json: route.request().postDataJSON()?.action === 'stop'
+      ? { status: 'completed', text: '你好 ABC 123' }
+      : { status: 'recording', partial: '临时结果' },
+  }));
+  await go(tally, '/write/');
+  assert.equal(await tally.locator('#forget').count(), 0);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(Date.now() - 4 * 3600000);
+  const baseline = JSON.parse(shared.get('data/typed-activity.json')).science[day] ?? 0;
+  const body = tally.locator('.ProseMirror').first();
+  await body.click();
+  await tally.keyboard.insertText('你好 ABC 123 ');
+  await body.evaluate(el => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', '不应该增加的字');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await tally.locator('#voice').click();
+  await tally.locator('.voice-preview').waitFor();
+  assert((await body.innerText()).includes('不应该增加的字'));
+  assert((await tally.locator('#count').innerText()).endsWith('+4 today'));
+  await tally.locator('#voice').click();
+  await tally.waitForFunction(() => document.getElementById('count').textContent.endsWith('+8 today'));
+  await tally.goto(origin + '/');
+  await tally.waitForFunction(({day, expected}) => {
+    const row = document.querySelector('#update-days [data-day="' + day + '"] .science [data-count]');
+    const cells = [...document.querySelectorAll('.science .c[data-day="' + day + '"]')];
+    return row?.dataset.count === String(expected) && cells.length === 3 &&
+      cells.every(cell => cell.dataset.tip.includes('· ' + expected + ' characters')) &&
+      document.querySelector('.science .today .n').textContent === String(expected);
+  }, { day, expected: baseline + 8 });
+  assert(![...shared.values()].some(bytes => bytes.toString().includes('不应该增加的字')));
+  await tally.close();
   assert.deepEqual(faults, []);
   console.log('Private, public, offline retry, multi-client, capacity and deduplication OK');
 }

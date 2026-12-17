@@ -14,7 +14,7 @@ import '@milkdown/crepe/theme/common/prosemirror.css';
 import '@milkdown/crepe/theme/common/code-mirror.css';
 import '@milkdown/crepe/theme/common/latex.css';
 import { observeTypedInput } from '../lib/typed-input.js';
-import { writingDay } from '../lib/writing.js';
+import { countWritten, writingDay } from '../lib/writing.js';
 import { layoutMath } from '../lib/math-layout.js';
 import { captureVoice, matchVoiceToDocument, restoreVoice, tagDictation, voiceOriginEdits, voiceOriginMark } from './voice-origin.js';
 
@@ -104,11 +104,13 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     areaWidth = area.clientWidth;
     const capacity = areaWidth >= (desktop ? 790 : MIN_SPREAD_WIDTH) ? 2 : 1;
     const target = Math.floor(Math.min(MAX_PAGE_WIDTH, (areaWidth - GAP * (capacity - 1)) / capacity));
+    // Give the former web footer to the writing surface.
+    const height = Math.round(target * A4) + (desktop ? 0 : 44);
     if (target !== width) {
       width = target;
       inset = Math.round(Math.max(20, Math.min(48, width * 0.065)));
       area.style.setProperty('--paper-width', width + 'px');
-      area.style.setProperty('--paper-height', Math.round(width * A4) + 'px');
+      area.style.setProperty('--paper-height', height + 'px');
       area.style.setProperty('--paper-inset', inset + 'px');
       area.style.setProperty('--paper-gap', GAP + 'px');
     }
@@ -130,7 +132,7 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
       // Scale after column layout, including math, images and the title.
       track.style.transform = zoom === 100 ? '' : `scale(${scale})`;
       surface.style.width = trackWidth * scale + 'px';
-      surface.style.height = Math.round(width * A4) * scale + 'px';
+      surface.style.height = height * scale + 'px';
       desk?.style.setProperty('--span', (Math.min(capacity, pages) * stride - GAP) + 'px');
     }
     while (frames.children.length < pages) frames.append(document.createElement('div'));
@@ -366,11 +368,16 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
           const edge = node => node?.type.name === 'paragraph' ? 1 : 0;
           transaction.replaceSelection(new Slice(parsed.content, edge(parsed.firstChild), edge(parsed.lastChild)));
         } else transaction.insertText(text);
-        tagDictation(transaction, voiceDay);
+        // Only the native host still needs origin marks for new dictation.
+        if (desktop) tagDictation(transaction, voiceDay);
       } else {
         transaction.setMeta('addToHistory', false);
       }
       view.dispatch((text ? closeHistory(transaction) : transaction).scrollIntoView());
+      if (text && transaction.docChanged && !desktop && onTyped) {
+        const units = countWritten(text);
+        if (units) onTyped(writingDay(Date.now()), units);
+      }
       if (text) view.dispatch(closeHistory(view.state.tr));
       if (document.hasFocus()) view.focus();
     },

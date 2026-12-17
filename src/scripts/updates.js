@@ -17,18 +17,23 @@ const show = (message, failed = false) => {
   status.toggleAttribute('data-error', failed);
 };
 
-function showToday(notes) {
-  let row = list.querySelector(`[data-day="${today}"]`);
-  const hasNotes = fields.some((field) => value(notes, field));
-  const hasCounts = row && [...row.querySelectorAll('[data-count]')].some((stat) => Number(stat.dataset.count) > 0);
-  if (!hasNotes && !hasCounts) { row?.remove(); return; }
+function dayRow(day) {
+  let row = list.querySelector(`[data-day="${day}"]`);
   if (!row) {
     row = document.getElementById('update-day-template').content.firstElementChild.cloneNode(true);
-    row.dataset.day = today;
-    row.querySelector('time').dateTime = today;
-    row.querySelector('time').textContent = shortDay(today);
-    list.prepend(row);
+    row.dataset.day = day;
+    row.querySelector('time').dateTime = day;
+    row.querySelector('time').textContent = day.slice(0, 4) === today.slice(0, 4) ? shortDay(day) : day.replaceAll('-', '.');
+    list.insertBefore(row, [...list.children].find(item => item.dataset.day < day) ?? null);
   }
+  return row;
+}
+
+function showToday(notes) {
+  const row = dayRow(today);
+  const hasNotes = fields.some((field) => value(notes, field));
+  const hasCounts = [...row.querySelectorAll('[data-count]')].some((stat) => Number(stat.dataset.count) > 0);
+  if (!hasNotes && !hasCounts) { row.remove(); return; }
   for (const field of fields) {
     const summary = row.querySelector(`[data-summary="${field.name}"]`);
     summary.textContent = value(notes, field);
@@ -37,6 +42,7 @@ function showToday(notes) {
 }
 
 if (token) {
+  import('./live-counts.js').then(({ startCounts }) => startCounts(list, dayRow));
   const client = createRepo({ token });
   let saved = {};
   date.dateTime = today;

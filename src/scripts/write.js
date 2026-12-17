@@ -1,7 +1,9 @@
+import { read, transact, write } from '../lib/writer-db.js';
 import { createRepo, REPO, toBase64 } from '../lib/github.js';
 import { countWritten, shortDay, writingDay } from '../lib/writing.js';
 import { redeem } from '../lib/device.js';
-import { activityRecorder, activityTotals, importPublic, mergeActivity, noteHash, readWriterNote, readWriterTrash, synchronizeWriter } from '../lib/writer-sync.js';
+import { activityRecorder, liveCounts, importPublic, mergeActivity, noteHash, readWriterNote, readWriterTrash, synchronizeWriter } from '../lib/writer-sync.js';
+import { acknowledged, counted, readActivity, watchActivity, withWriterLock } from './checkins.js';
 import { createVideoEditor, isVideoFile } from '../lib/video-editor.js';
 import { MAX_VIDEO_BYTES, resolveVideo } from '../lib/video-storage.js';
 import { bindWriterVoice, localVoiceCommand } from '../lib/writer-voice.js';
@@ -22,7 +24,7 @@ const blobs = new Map();
 const ledger = activityRecorder();
 const cached = new Map();
 let state = {};
-let localActivity = {};
+let activity = {};
 let draft;
 let editor;
 let opening = false;
@@ -44,37 +46,6 @@ const voice = bindWriterVoice($('voice'), {
   })[error.message] ?? 'Open 白 on this Mac and allow local access',
 });
 
-const db = new Promise((resolve, reject) => {
-  const request = indexedDB.open('write', 2);
-  request.onupgradeneeded = () => {
-    if (!request.result.objectStoreNames.contains('images')) request.result.createObjectStore('images');
-    request.result.createObjectStore('writer');
-  };
-  request.onsuccess = () => resolve(request.result);
-  request.onerror = () => reject(request.error);
-});
-
-async function transact(store, mode, operation) {
-  const database = await db;
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(store, mode);
-    let request;
-    try {
-      request = operation(transaction.objectStore(Array.isArray(store) ? store[0] : store));
-    } catch (error) {
-      // A synchronous clone/put failure must also roll back earlier writes.
-      transaction.abort();
-      reject(error);
-      return;
-    }
-    transaction.oncomplete = () => resolve(request?.result);
-    transaction.onabort = () => reject(transaction.error ?? new Error('Storage transaction aborted'));
-    transaction.onerror = event => reject(event.target.error ?? transaction.error ?? new Error('Storage write failed'));
-  });
-}
-
-const read = (key) => transact('writer', 'readonly', store => store.get(key));
-const write = (key, value) => transact('writer', 'readwrite', store => store.put(value, key));
 const fresh = () => ({
   id: crypto.randomUUID(), section, day: writingDay(Date.now()), title: '', body: '',
   visibility: 'draft', reason: '', continued: [], assets: {}, pending: [],
@@ -141,7 +112,7 @@ function showCount() {
   $('day').textContent = shortDay(draft.day);
   $('continuing').textContent = draft.continued?.includes(today) ? ` · 续 ${shortDay(today)}` : '';
   const total = countWritten(editor.value).toLocaleString();
-  const written = (activityTotals(mergeActivity(state.activity, localActivity, ledger.events))[section][today] ?? 0)
+  const written = (liveCounts(activity.prior, activity.known, activity.local, ledger.events)[section][today] ?? 0)
     + (state.voiceTotals?.[section]?.[today] ?? 0);
   $('count').textContent = `${total} characters · +${written.toLocaleString()} today`;
 }
@@ -177,14 +148,14 @@ function changed() {
   page.classList.remove('submitted');
   setStatus();
   showCount();
-  save().catch(() => setStatus('Could not save', 'refused'));
+  return save().catch(() => setStatus('Could not save', 'refused'));
 }
 
 function typed(day, count) {
   if (!draft) return;
   ledger.add(section, day, count);
   if (day > draft.day && !draft.continued.includes(day)) draft.continued.push(day);
-  changed();
+  changed().then(counted);
 }
 
 function listNotes() {
@@ -359,20 +330,23 @@ async function sync(visibility) {
     if (visibility === 'public' && draft.videos?.length) draft.pendingVideoEdit = true;
     Object.assign(draft, { visibility, reason: '', day: trash ? draft.day : date.value });
     await save();
-    const records = await transact('writer', 'readonly', store => store.getAll());
-    const events = mergeActivity(...records.filter(item => item?.events).map(item => item.events), ledger.events);
-    const tokens = localStorage.getItem(TOKEN);
-    const result = await synchronizeWriter({
-      token: tokens, state, primaryId: draft.id, loadVideo: videos.loadVideo,
-      notes: [await prepare(draft)], events,
-      apply: async notes => {
-        await transact('writer', 'readwrite', store => {
-          for (const note of notes) store.put({ ...note, pending: [] }, 'note:' + note.id);
-        });
-        for (const note of notes) cached.set(note.id, { ...note, pending: [] });
-        return [];
-      },
-      persist: async next => { await write('state', next); state = next; },
+    const result = await withWriterLock(async () => {
+      const latest = await readActivity();
+      const result = await synchronizeWriter({
+        token: localStorage.getItem(TOKEN), state: { ...state, key: state.key || latest.key },
+        primaryId: draft.id, loadVideo: videos.loadVideo,
+        notes: [await prepare(draft)], events: mergeActivity(latest.known, latest.local, ledger.events),
+        apply: async notes => {
+          await transact('writer', 'readwrite', store => {
+            for (const note of notes) store.put({ ...note, pending: [] }, 'note:' + note.id);
+          });
+          for (const note of notes) cached.set(note.id, { ...note, pending: [] });
+          return [];
+        },
+        persist: async next => { await write('state', next); state = next; },
+      });
+      await acknowledged({ key: state.key, activity: state.activity, counts: result.counts });
+      return result;
     });
     const id = result.conflicts[draft.id] ?? draft.id;
     if (cached.has(id) && id !== draft.id) await showDraft(cached.get(id));
@@ -475,14 +449,6 @@ $('save-token').addEventListener('click', () => {
   $('token').value = '';
   unlocked(token);
 });
-$('forget').addEventListener('click', async () => {
-  if (!confirm('Forget the token in this browser? Writing will need a new device code.')) return;
-  await videos.flush().catch(() => {});
-  await saving;
-  localStorage.removeItem(TOKEN);
-  location.reload();
-});
-
 async function showTrash(target) {
   page.dataset.state = 'trash';
   const status = $('trash-status');
@@ -521,7 +487,12 @@ async function start() {
   try {
     state = await read('state') ?? {};
     const all = await transact('writer', 'readonly', store => store.getAll());
-    localActivity = mergeActivity(...all.filter(item => item?.events).map(item => item.events));
+    activity = await readActivity();
+    state.key ||= activity.key;
+    watchActivity(async () => {
+      activity = await readActivity();
+      if (draft && editor) showCount();
+    });
     for (const note of all.filter(note => note?.id)) cached.set(note.id, note);
     const params = new URLSearchParams(location.search);
     if (section === 'science' && params.has('trash')) {

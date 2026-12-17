@@ -1,5 +1,6 @@
 ---
-import { addDays, longDate, monthName, shadeScale, weekday } from '../lib/writing.js';
+import { addDays, shadeScale, weekday } from '../lib/writing.js';
+import { dayTip as tip, heatmapGrid } from '../lib/heatmap.js';
 
 interface Props {
   label: string;
@@ -27,32 +28,13 @@ const shade = shadeScale(Object.entries(counts).filter(([day]) => day >= yearSta
 const listed = new Set(linked);
 // The page may be read days after it was built, so the browser picks today's figure from the last week.
 const recent = JSON.stringify(Object.fromEntries(Array.from({ length: 8 }, (_, i) => addDays(today, -i)).map((day) => [day, counts[day] ?? 0])));
-const tip = (day: string, n: number) => `${longDate(day)} · ${n === 0 ? 'nothing written' : `${n.toLocaleString('en-US')} ${n === 1 ? 'character' : 'characters'}`}`;
-
-const grids = spans.map((span) => {
-  const start = addDays(lastMonday, -(span.weeks - 1) * 7);
-  const cells = [];
-  const months: { c: number; name: string }[] = [];
-  for (let c = 0; c < span.weeks; c++) {
-    for (let r = 0; r < 7; r++) {
-      const day = addDays(start, c * 7 + r);
-      if (day > today) break;
-      if (day.endsWith('-01')) months.push({ c, name: monthName(day) });
-      const n = counts[day] ?? 0;
-      // The month reads as a calendar, a row per week, so it reveals day by day; longer spans column by column.
-      cells.push({ day, c: span.key === 'month' ? c * 7 + r : c, n, level: shade(n), link: listed.has(day) });
-    }
-  }
-  // Name the opening month too, unless the next one begins within two columns.
-  if (!months.length || months[0].c > 2) months.unshift({ c: 0, name: monthName(start) });
-  return { ...span, cells, months };
-});
+const grids = spans.map(span => heatmapGrid(span, today, counts, listed, shade));
 ---
 <figure class:list={['heatmap', tone]}>
   <span class="caption" lang="en" aria-describedby={`${tone}-motto`}>{label}</span>
   <p class="today" lang="en"><span class="n" data-recent={recent}>{(counts[today] ?? 0).toLocaleString('en-US')}</span> <span class="caption">characters today</span></p>
   {grids.map((grid) => (
-    <div class="hm" data-span={grid.key} style={`--weeks: ${grid.weeks}`} lang="en">
+    <div class="hm" data-span={grid.key} data-today={today} style={`--weeks: ${grid.weeks}`} lang="en">
       {grid.key === 'month' ? (
         <div class="hm-days" aria-hidden="true">{['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => <span>{d}</span>)}</div>
       ) : (
@@ -62,9 +44,9 @@ const grids = spans.map((span) => {
       )}
       <div class="hm-cells" role="list" aria-label={`${label}, characters written each day`}>
         {grid.cells.map((cell) => cell.link ? (
-          <a class:list={['c', cell.level && `l${cell.level}`]} role="listitem" href={`${href}#${cell.day}`} data-tip={tip(cell.day, cell.n)} aria-label={tip(cell.day, cell.n)} style={`--c: ${cell.c}`}></a>
+          <a class:list={['c', cell.level && `l${cell.level}`]} role="listitem" data-day={cell.day} href={`${href}#${cell.day}`} data-tip={tip(cell.day, cell.n)} aria-label={tip(cell.day, cell.n)} style={`--c: ${cell.c}`}></a>
         ) : (
-          <span class:list={['c', cell.level && `l${cell.level}`]} role="listitem" data-tip={tip(cell.day, cell.n)} aria-label={tip(cell.day, cell.n)} style={`--c: ${cell.c}`}></span>
+          <span class:list={['c', cell.level && `l${cell.level}`]} role="listitem" data-day={cell.day} data-tip={tip(cell.day, cell.n)} aria-label={tip(cell.day, cell.n)} style={`--c: ${cell.c}`}></span>
         ))}
       </div>
     </div>

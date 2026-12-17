@@ -67,7 +67,9 @@ export function mergeActivity(...sources) {
     for (const [key, value] of Object.entries(source ?? {})) {
       if (!idPattern.test(key) || !sections.includes(value?.section) || !validDay(value.day) ||
           !Number.isSafeInteger(value.count) || value.count < 1) continue;
-      if (!Object.hasOwn(events, key) || value.count > events[key].count) events[key] = value;
+      if (!Object.hasOwn(events, key) || value.count > events[key].count) {
+        events[key] = { section: value.section, day: value.day, count: value.count };
+      }
     }
   }
   return events;
@@ -79,6 +81,20 @@ export function activityTotals(events) {
     totals[section][day] = (totals[section][day] ?? 0) + count;
   }
   return totals;
+}
+
+// An older browser kept dictation ranges on unpublished drafts instead of
+// recording input events. Only those marked ranges can be credited safely.
+export async function previousDictation(notes) {
+  const events = {};
+  for (const note of notes) {
+    if (note?.visibility !== 'draft' || !note.voice || note.slug || note.publishedSlug || note.originalHash) continue;
+    const id = await digest(note.id);
+    for (const [day, count] of Object.entries(countVoiceByDay(voiceSnapshot(note.voice)))) {
+      events[`legacy-${id}-${day}`] = { section: note.section, day, count };
+    }
+  }
+  return mergeActivity(events);
 }
 
 export function normalizeNote(note) {
@@ -182,7 +198,7 @@ export async function readWriterNote(options, id) {
 }
 
 // The relay resets main independently. Only this branch receives encrypted drafts and activity.
-export async function syncPrivate({ token, request, notes = [], events = {}, existingKey, primaryId }) {
+export async function syncPrivate({ token, request, notes = [], events = {}, existingKey, primaryId, activityOnly = false }) {
   const repo = createRepo({ token, repo: PRIVATE_REPO, branch, ...(request && { fetch: request }) });
   if ((await repo.call('GET', ''))?.private !== true) throw new GitHubError(403, 'Private writing storage unavailable');
   checkIdentities(notes);
@@ -255,13 +271,53 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
     const text = JSON.stringify({ revisions, events: activity, summaries });
     if (text !== oldText) changes.push({ path: indexPath, content: await encrypt(key, indexPath, text) });
     if (needsWrap) changes.push({ path: keyPath, content: await encrypt(wrap, keyPath, secret) });
-    const missing = Object.keys(revisions).filter(id => (!primaryId || id === primaryId) && !Object.hasOwn(written, id));
+    const missing = activityOnly ? [] : Object.keys(revisions).filter(id => (!primaryId || id === primaryId) && !Object.hasOwn(written, id));
     const loaded = await Promise.all(missing.map(async id =>
       [id, await readEncryptedNote(repo, commit, key, id, revisions[id])]));
     result = { key: secret, activity, revisions, notes: { ...Object.fromEntries(loaded), ...written }, conflicts, publishable };
     return changes;
   });
   return result;
+}
+
+// A delayed request on a different device must not lower an existing day.
+export function writingTotals(prior, events) {
+  const totals = activityTotals(events);
+  for (const section of sections) {
+    for (const [day, number] of Object.entries(prior?.[section] ?? {})) {
+      totals[section][day] = Math.max(number, totals[section][day] ?? 0);
+    }
+  }
+  return { from: prior?.from ?? '2026-12-11', ...totals };
+}
+
+// The compiled page may already contain other devices' work. Add only the
+// portion of each local session newer than its last known remote counter.
+export function liveCounts(prior, known, ...local) {
+  const counts = writingTotals(prior, known);
+  for (const [id, event] of Object.entries(mergeActivity(...local))) {
+    const increment = event.count - (known?.[id]?.count ?? 0);
+    if (increment > 0) {
+      const column = counts[event.section];
+      column[event.day] = (column[event.day] ?? 0) + increment;
+    }
+  }
+  return counts;
+}
+
+// Background check-ins never accept notes, read draft bodies or publish files
+// from an editor. Only the two daily totals go to the public repository.
+export async function syncActivity({ token, request, events, existingKey }) {
+  const { key, activity } = await syncPrivate({ token, request, existingKey, events, activityOnly: true });
+  const repo = createRepo({ token, ...(request && { fetch: request }) });
+  let counts;
+  await repo.commit('Update daily writing totals', async ({ commit }) => {
+    const previous = await repo.read(activityPath, commit);
+    counts = writingTotals(JSON.parse(previous ?? '{}'), activity);
+    const next = JSON.stringify(counts);
+    return next === previous?.trim() ? [] : [{ path: activityPath, content: next + '\n' }];
+  });
+  return { key, activity, counts };
 }
 
 // Explicit projection. Private drafts and their attachments never become blobs in the public repo.
@@ -271,6 +327,7 @@ export async function syncPublic({ token, request, notes, events, loadVideo, pri
   const repo = createRepo({ token, ...(request && { fetch: request }) });
   let outcome = {};
   let voiceTotals;
+  let counts;
   let withdrawn;
   const receipt = await repo.commit('Sync writing', async ({ commit }) => {
     const previous = await repo.read(publicationPath, commit);
@@ -278,16 +335,7 @@ export async function syncPublic({ token, request, notes, events, loadVideo, pri
     const oldCounts = await repo.read(activityPath, commit);
     const oldVoice = await repo.read(voicePath, commit);
     const voiceNotes = { ...JSON.parse(oldVoice ?? '{}').notes };
-    const totals = activityTotals(events);
-    const prior = oldCounts ? JSON.parse(oldCounts) : {};
-    const counts = { from: prior.from ?? '2026-12-11' };
-    for (const section of sections) {
-      counts[section] = { ...totals[section] };
-      for (const [day, number] of Object.entries(prior[section] ?? {})) {
-        // A stale client must not lower a total another device has already published.
-        counts[section][day] = Math.max(number, counts[section][day] ?? 0);
-      }
-    }
+    counts = writingTotals(JSON.parse(oldCounts ?? '{}'), events);
     const changes = [];
     outcome = {};
     withdrawn = new Set();
@@ -385,6 +433,14 @@ export async function syncPublic({ token, request, notes, events, loadVideo, pri
           ...(fields.videos?.length && { videoIds: fields.videos.map(video => video.id) }) };
       }
       const days = note.visibility === 'public' ? countVoiceByDay(note.voice) : {};
+      if (Object.keys(days).length) {
+        const id = await digest(note.id);
+        for (const day of Object.keys(days)) {
+          const credited = events?.[`legacy-${id}-${day}`]?.count ?? 0;
+          if (credited >= days[day]) delete days[day];
+          else days[day] -= credited;
+        }
+      }
       if (Object.keys(days).length) voiceNotes[note.id] = { section: note.section, days };
       else delete voiceNotes[note.id];
       folders[note.section].push(target);
@@ -408,7 +464,7 @@ export async function syncPublic({ token, request, notes, events, loadVideo, pri
     return changes;
   });
   if (withdrawn?.size) await retireVideos([...withdrawn], { token, request });
-  return { receipt, outcome, voiceTotals };
+  return { receipt, outcome, voiceTotals, counts };
 }
 
 export function writerMetadata(note) {

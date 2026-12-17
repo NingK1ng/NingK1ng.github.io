@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toBase64 } from '../src/lib/github.js';
 import { countVoiceByDay, reconcileVoice } from '../src/lib/voice-count.js';
-import { PRIVATE_REPO, readWriterDrafts, readWriterNote, readWriterTrash, syncPrivate, syncPublic, synchronizeWriter } from '../src/lib/writer-sync.js';
+import { PRIVATE_REPO, liveCounts, previousDictation, readWriterDrafts, readWriterNote, readWriterTrash, syncActivity, syncPrivate, syncPublic, synchronizeWriter } from '../src/lib/writer-sync.js';
 
 const day = '2026-12-11';
 const note = {
@@ -59,6 +59,48 @@ function repositories() {
   };
   return { request: fetch, privateFiles, publicFiles };
 }
+
+test('background check-ins share only totals, replay once and never sync an article', async () => {
+  const { request, privateFiles, publicFiles } = repositories();
+  const token = 'fixture';
+  const event = count => ({ section: 'science', day, count });
+  const check = events => syncActivity({ token, request, events, notes: [note] });
+  await check({ a: event(5) });
+  await check({ b: event(4) });
+  const result = await check({ a: event(6) });
+  await check({ a: event(5) });
+  assert.deepEqual([...publicFiles.keys()], [paths.typing]);
+  assert.deepEqual([...privateFiles.keys()].sort(), ['index.json', 'key.json']);
+  assert.deepEqual(JSON.parse(publicFiles.get(paths.typing)).science, { [day]: 10 });
+  assert.deepEqual(liveCounts(result.counts, result.activity, {a: event(8)}).science, { [day]: 12 });
+  const draft = { ...note, voice: null, visibility: 'draft' };
+  let state = {};
+  const submit = visibility => synchronizeWriter({token,request,state,primaryId:note.id,notes:[{...draft,visibility}],
+    events: { a: event(8) }, apply: async () => [], persist: async next => {state=next;} });
+  await submit('draft');
+  assert(!publicFiles.has(paths.article));
+  await submit('public');
+  assert.equal(JSON.parse(publicFiles.get(paths.typing)).science[day], 12);
+  const saved = publicFiles.get(paths.article);
+  const encrypted = privateFiles.get('drafts/' + note.id + '.json');
+  await check({ b: event(7) });
+  assert.equal(JSON.parse(publicFiles.get(paths.typing)).science[day], 15);
+  assert.equal(publicFiles.get(paths.article), saved);
+  assert.equal(privateFiles.get('drafts/' + note.id + '.json'), encrypted);
+});
+
+test('recover only marked draft speech, never pasted prose or already published speech', async () => {
+  const { request, publicFiles } = repositories();
+  const token = 'fixture';
+  const draft = { ...note, visibility: 'draft', body: '测试1以及复制来的文字' };
+  const events = await previousDictation([draft, note, {...draft,id:'old',slug:day}, {...draft,id:'paste',voice:null}]);
+  assert.deepEqual(Object.values(events), [{section: 'science', day, count: 2}]);
+  await syncActivity({token, request, events});
+  await syncActivity({token, request, events});
+  const posted = await syncPublic({token, request, events, notes:[note]});
+  assert.deepEqual(posted.voiceTotals.science, {});
+  assert.deepEqual(JSON.parse(publicFiles.get(paths.typing)).science, { [day]: 2 });
+});
 
 test('draft lists are private, scoped to a column, and read without fetching bodies', async () => {
   const { request, privateFiles } = repositories();
