@@ -1,8 +1,9 @@
 ---
 import { continuationOf, shortDay } from '../lib/writing.js';
+import DraftIcon from './DraftIcon.astro';
 
 interface Entry { key: string; day: string; first: string; title: string; href?: string; reason?: string; continued?: boolean }
-const { entries } = Astro.props as { entries: Entry[] };
+const { entries, section } = Astro.props as { entries: Entry[]; section: 'science' | 'fiction' };
 
 // Newest first, under the year; the first entry of each day carries the day as its anchor.
 const sorted = [...entries].sort((a, b) => b.day.localeCompare(a.day) || b.key.localeCompare(a.key));
@@ -14,14 +15,14 @@ const anchor = (day: string) => (anchored.has(day) ? undefined : (anchored.add(d
 ---
 {entries.length === 0 && <p class="empty rise" lang="en">Nothing here yet.</p>}
 {[...years].map(([year, list]) => (
-  <section>
+  <section data-year={year}>
     <h2 class="year rise" style={`--i: ${i++}`}>{year}</h2>
     <ol class="entries">
       {list.map((entry) => {
         const Row = entry.href ? 'a' : 'span';
         const row = entry.href ? { href: entry.href } : { class: 'sealed', tabindex: 0, 'data-reason': entry.reason };
         return (
-          <li class:list={['entry rise', { untitled: !entry.title }]} id={anchor(entry.day)} style={`--i: ${i++}`}>
+          <li class:list={['entry rise', { untitled: !entry.title }]} data-day={entry.day} id={anchor(entry.day)} style={`--i: ${i++}`}>
             <Row {...row}>
               <span class="d">{shortDay(entry.day)}</span>
               {entry.title && <span class="entry-title"><span class="draw">{entry.title}</span></span>}
@@ -33,3 +34,82 @@ const anchor = (day: string) => (anchored.has(day) ? undefined : (anchored.add(d
     </ol>
   </section>
 ))}
+<template id="draft-row" data-section={section}>
+  <li class="entry rise" data-draft>
+    <a>
+      <span class="d"></span>
+      <span class="entry-title"><span class="draw"></span></span>
+      <span class="draft-icon" role="img" aria-label="草稿"><DraftIcon /></span>
+    </a>
+  </li>
+</template>
+
+<style>
+  .draft-icon { display: inline-flex; align-self: center; margin-left: -6px; color: var(--soft); }
+</style>
+
+<script>
+  import { shortDay } from '../lib/writing.js';
+
+  const template = document.querySelector<HTMLTemplateElement>('#draft-row')!;
+  const section = template.dataset.section;
+  const list = template.parentElement!;
+  const empty = list.querySelector<HTMLElement>('.empty');
+  let generation = 0;
+
+  function clearDrafts() {
+    generation++;
+    list.querySelectorAll('[data-draft]').forEach(node => node.remove());
+    if (empty) empty.hidden = false;
+  }
+
+  function insertDraft({ id, day, title }: { id: string; day: string; title: string }) {
+    const year = day.slice(0, 4);
+    let group = list.querySelector<HTMLElement>(`section[data-year="${year}"]`);
+    if (!group) {
+      group = document.createElement('section');
+      group.dataset.year = year;
+      group.dataset.draft = '';
+      const heading = document.createElement('h2');
+      heading.className = 'year rise';
+      heading.textContent = year;
+      const rows = document.createElement('ol');
+      rows.className = 'entries';
+      group.append(heading, rows);
+      const older = Array.from(list.querySelectorAll<HTMLElement>('section[data-year]')).find(el => el.dataset.year! < year);
+      list.insertBefore(group, older ?? template);
+    }
+    const rows = group.querySelector('ol')!;
+    const row = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    row.dataset.day = day;
+    row.querySelector('a')!.href = (section === 'fiction' ? '/write/fiction/' : '/write/') + '#draft=' + encodeURIComponent(id);
+    row.querySelector('.d')!.textContent = shortDay(day);
+    if (title) row.querySelector('.draw')!.textContent = title;
+    else {
+      row.classList.add('untitled');
+      row.querySelector('.entry-title')!.remove();
+    }
+    const older = Array.from(rows.children).find(el => el.getAttribute('data-day')! < day);
+    if (!document.getElementById(day)) row.id = day;
+    rows.insertBefore(row, older ?? null);
+    if (empty) empty.hidden = true;
+  }
+
+  async function loadDrafts() {
+    clearDrafts();
+    const version = generation;
+    try {
+      const token = localStorage.getItem('write:token');
+      if (!token) return;
+      const { readWriterDrafts } = await import('../lib/writer-sync.js');
+      const drafts = await readWriterDrafts({ token }, section);
+      if (generation !== version || localStorage.getItem('write:token') !== token) return;
+      drafts.forEach(insertDraft);
+    } catch { /* Keep the public list usable when the private store is offline. */ }
+  }
+
+  window.addEventListener('pagehide', clearDrafts);
+  window.addEventListener('pageshow', event => { if (event.persisted) loadDrafts(); });
+  window.addEventListener('storage', event => { if (!event.key || event.key === 'write:token') loadDrafts(); });
+  loadDrafts();
+</script>

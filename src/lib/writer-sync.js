@@ -116,26 +116,60 @@ async function readEncryptedNote(repo, commit, key, id, revision) {
 const wrappingKey = async (token) =>
   importKey(await crypto.subtle.digest('SHA-256', encoder.encode('bai-writer-key-v1\n' + token)));
 
-async function readWriterNotes({ token, request, existingKey }, id) {
+async function readWriterIndex({ token, request, existingKey }) {
   const repo = createRepo({ token, repo: PRIVATE_REPO, branch, ...(request && { fetch: request }) });
   if ((await repo.call('GET', ''))?.private !== true) throw new GitHubError(403, 'Private writing storage unavailable');
   const ref = await repo.call('GET', 'git/ref/heads/' + branch);
-  if (!ref) return [];
+  if (!ref) return null;
   const commit = ref.object.sha;
   const wrapped = await repo.read(keyPath, commit);
   const encryptedIndex = await repo.read(indexPath, commit);
   if (wrapped !== null && !encryptedIndex) throw new Error('Missing writing index');
-  if (!encryptedIndex) return [];
+  if (!encryptedIndex) return null;
   let secret;
   try { secret = await decrypt(await wrappingKey(token), keyPath, wrapped); }
   catch (error) { if (!existingKey) throw error; secret = existingKey; }
   const key = await importKey(base64Bytes(secret));
-  const { revisions } = JSON.parse(await decrypt(key, indexPath, encryptedIndex));
+  const { revisions, summaries = {} } = JSON.parse(await decrypt(key, indexPath, encryptedIndex));
+  return { repo, commit, key, revisions, summaries };
+}
+
+async function readWriterNotes(options, id) {
+  const index = await readWriterIndex(options);
+  if (!index) return [];
+  const { repo, commit, key, revisions } = index;
   const entries = id ? Object.entries(revisions).filter(([key]) => key === id) : Object.entries(revisions);
   return Promise.all(entries.map(async ([id, revision]) => ({
     ...await readEncryptedNote(repo, commit, key, id, revision),
     privateRevision: revision,
   })));
+}
+
+// Stored inside the encrypted index. A column page only needs the date and
+// title of drafts, never the body, assets or text of private reasons.
+function summary(note, revision) {
+  const { section, visibility, day, title } = note;
+  return { revision, section, visibility, ...(visibility === 'draft' && { day, title }) };
+}
+
+export async function readWriterDrafts(options, section) {
+  const index = await readWriterIndex(options);
+  if (!index) return [];
+  const { repo, commit, key, revisions, summaries } = index;
+  const drafts = [];
+  const entries = Object.entries(revisions);
+  // Older writers may have omitted summaries or updated just the revision.
+  for (let i = 0; i < entries.length; i += 4) {
+    await Promise.all(entries.slice(i, i + 4).map(async ([id, revision]) => {
+      if (!idPattern.test(id)) return;
+      const item = summaries[id]?.revision === revision ? summaries[id]
+        : await readEncryptedNote(repo, commit, key, id, revision);
+      if (item.section === section && item.visibility === 'draft' && validDay(item.day)) {
+        drafts.push({ id, day: item.day, title: item.title });
+      }
+    }));
+  }
+  return drafts.sort((a, b) => b.day.localeCompare(a.day) || b.id.localeCompare(a.id));
 }
 
 export async function readWriterTrash(options) {
@@ -148,7 +182,7 @@ export async function readWriterNote(options, id) {
 }
 
 // The relay resets main independently. Only this branch receives encrypted drafts and activity.
-export async function syncPrivate({ token, request, notes = [], events = {}, existingKey }) {
+export async function syncPrivate({ token, request, notes = [], events = {}, existingKey, primaryId }) {
   const repo = createRepo({ token, repo: PRIVATE_REPO, branch, ...(request && { fetch: request }) });
   if ((await repo.call('GET', ''))?.private !== true) throw new GitHubError(403, 'Private writing storage unavailable');
   checkIdentities(notes);
@@ -181,6 +215,7 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
     const old = oldText ? JSON.parse(oldText) : { revisions: {}, events: {} };
     if (!old.revisions || typeof old.revisions !== 'object' || Array.isArray(old.revisions)) throw new Error('Invalid writing index');
     const revisions = Object.assign(Object.create(null), old.revisions);
+    const summaries = Object.assign(Object.create(null), old.summaries);
     const activity = mergeActivity(old.events, events);
     const changes = [];
     const written = {};
@@ -216,10 +251,11 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
       if (collided) conflicts[note.id] = copy.id;
       else publishable[note.id] = note;
     }
-    const text = JSON.stringify({ revisions, events: activity });
+    for (const [id, note] of Object.entries(written)) summaries[id] = summary(note, revisions[id]);
+    const text = JSON.stringify({ revisions, events: activity, summaries });
     if (text !== oldText) changes.push({ path: indexPath, content: await encrypt(key, indexPath, text) });
     if (needsWrap) changes.push({ path: keyPath, content: await encrypt(wrap, keyPath, secret) });
-    const missing = Object.keys(revisions).filter(id => !Object.hasOwn(written, id));
+    const missing = Object.keys(revisions).filter(id => (!primaryId || id === primaryId) && !Object.hasOwn(written, id));
     const loaded = await Promise.all(missing.map(async id =>
       [id, await readEncryptedNote(repo, commit, key, id, revisions[id])]));
     result = { key: secret, activity, revisions, notes: { ...Object.fromEntries(loaded), ...written }, conflicts, publishable };
@@ -278,7 +314,7 @@ export async function syncPublic({ token, request, notes, events, loadVideo, pri
       }
       const privateOnly = note.visibility === 'draft' || note.visibility === 'trashed';
       if (privateOnly && !old && !slug) {
-        if (note.visibility === 'trashed') outcome[note.id] = { visibility: 'trashed' };
+        outcome[note.id] = { visibility: note.visibility };
         continue;
       }
       if (slug && !slugPattern.test(slug)) throw new Error('Invalid published path');
@@ -394,11 +430,13 @@ export function activityRecorder() {
 
 export async function synchronizeWriter({ token, request, state, notes, events, apply, persist, loadVideo, primaryId, protectedIds = [] }) {
   const protectedNotes = new Set(protectedIds);
-  notes = notes.filter(n => !protectedNotes.has(n.id));
+  // A web action authorizes only the open article. Keep the full sync for
+  // clients that explicitly request it without a primaryId.
+  notes = notes.filter(n => (!primaryId || n.id === primaryId) && !protectedNotes.has(n.id));
   const sent = Object.fromEntries(notes.map(note => [note.id, normalizeNote(note)]));
   const result = await syncPrivate({
     token, request, notes: notes.map(note => ({ ...note, base: state.bases?.[note.id] })),
-    events: mergeActivity(state.activity, events), existingKey: state.key,
+    events: mergeActivity(state.activity, events), existingKey: state.key, primaryId,
   });
   const received = [];
   for (const [id, note] of Object.entries(result.notes)) {

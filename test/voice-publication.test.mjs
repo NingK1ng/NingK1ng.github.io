@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toBase64 } from '../src/lib/github.js';
 import { countVoiceByDay, reconcileVoice } from '../src/lib/voice-count.js';
-import { PRIVATE_REPO, readWriterTrash, syncPrivate, syncPublic, synchronizeWriter } from '../src/lib/writer-sync.js';
+import { PRIVATE_REPO, readWriterDrafts, readWriterNote, readWriterTrash, syncPrivate, syncPublic, synchronizeWriter } from '../src/lib/writer-sync.js';
 
 const day = '2026-12-11';
 const note = {
@@ -59,6 +59,60 @@ function repositories() {
   };
   return { request: fetch, privateFiles, publicFiles };
 }
+
+test('draft lists are private, scoped to a column, and read without fetching bodies', async () => {
+  const { request, privateFiles } = repositories();
+  const token = 'fixture';
+  const draft = { ...note, id: 'draft1', title: '仅本人可见', body: '不公开正文', visibility: 'draft' };
+  const fiction = { ...draft, id: 'draft2', section: 'fiction', title: '' };
+  await syncPrivate({ token, request, notes: [
+    note, draft, fiction, { ...draft, visibility: 'trashed', id: 'discarded' },
+    { ...fiction, id: 'sealed', visibility: 'sealed', reason: '不公开' },
+  ] });
+  const list = section => readWriterDrafts({ token, request: (url, options) => {
+    assert(!url.includes('/contents/drafts/'));
+    return request(url, options);
+  } }, section);
+  assert.deepEqual(await list('science'), [{ id: draft.id, day, title: draft.title }]);
+  assert.deepEqual(await list('fiction'), [{ id: fiction.id, day, title: '' }]);
+  assert.equal((await readWriterNote({token, request}, draft.id)).body, draft.body);
+  assert(![...privateFiles.values()].some(s => s.includes(draft.title) || s.includes(draft.body)));
+  await assert.rejects(readWriterDrafts({ token: 'other', request }, 'science'));
+  await assert.rejects(readWriterDrafts({ token, request: async () => ({
+    ok: true, status: 200, json: async () => ({ private: false }),
+  }) }, 'science'), { status: 403 });
+});
+
+test('only the chosen note is sent, edited, withdrawn and republished at its original address', async () => {
+  const { request, publicFiles } = repositories();
+  const token = 'fixture';
+  let state = {};
+  const send = (chosen, other) => synchronizeWriter({
+    token, request, state, notes: [chosen, other], primaryId: chosen.id, events: {},
+    apply: async incoming => { assert.deepEqual(incoming, []); return []; },
+    persist: async value => { state = value; },
+  });
+  const draft = { ...note, id: 'private1', visibility: 'draft', title: '未发布', body: '草稿正文' };
+  const dirty = { ...note, body: '尚未准备公开的修改' };
+  const original = await send(note, draft);
+  assert.equal(original.outcome[note.id].visibility, 'public');
+  const live = publicFiles.get(paths.article);
+  const saved = await send(draft, dirty);
+  assert.equal(saved.outcome[draft.id].visibility, 'draft');
+  assert.equal(publicFiles.get(paths.article), live);
+  assert.equal((await readWriterNote({token, request}, note.id)).body, note.body);
+  assert(![...publicFiles.values()].some(s => s.includes(draft.id) || s.includes(draft.title) || s.includes(draft.body)));
+  const revised = { ...note, body: '修改后的正文' };
+  await send(revised, draft);
+  assert(publicFiles.get(paths.article).includes(revised.body));
+  await send({ ...revised, visibility: 'draft' }, draft);
+  assert(!publicFiles.has(paths.article));
+  assert.equal((await readWriterDrafts({ token, request }, 'science')).length, 2);
+  const restored = await send(revised, draft);
+  assert.equal(restored.outcome[note.id].slug, original.outcome[note.id].slug);
+  assert(publicFiles.get(paths.article).includes(revised.body));
+  assert.equal((await readWriterDrafts({ token, request }, 'science')).length, 1);
+});
 
 test('external prose edits retain surviving Han and exclude newly copied text', () => {
   const input = { text: '测试1 ABC 测试2', ranges: [[0, 2, day], [8, 10, day]] };

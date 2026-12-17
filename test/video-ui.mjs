@@ -248,14 +248,14 @@ async function checkPublication(origin, examples) {
   }
   async function sync(page, visibility, expected = 'Synced') {
     await page.locator('#submit').click();
-    await page.locator('input[name=visibility][value=' + visibility + ']').check();
-    if (visibility === 'sealed') await page.locator('#reason').fill('测试2');
-    await page.locator('#confirm-sync').click();
-    await page.locator('#confirm-sync:enabled').waitFor({ state: 'attached' });
+    assert.deepEqual((await page.locator('#publication button').allTextContents()).map(text => text.trim()), ['直接发布', '存为草稿']);
+    const action = page.locator('[data-visibility=' + visibility + ']');
+    await action.click();
+    await page.locator('[data-visibility=' + visibility + ']:enabled').waitFor({ state: 'attached' });
     const message = await page.evaluate(() => document.querySelector('#publication').open
       ? document.querySelector('#sync-error').textContent : document.querySelector('#status').textContent);
     assert.equal(message, expected);
-    if (expected !== 'Synced') await page.locator('#cancel-sync').click();
+    if (expected !== 'Synced') await page.keyboard.press('Escape');
   }
 
   const page = await writer();
@@ -306,10 +306,74 @@ async function checkPublication(origin, examples) {
   await go(page, '/write/fiction/');
   await page.locator('#image-file').setInputFiles(examples[1]);
   await page.locator('#videos video').waitFor();
-  await sync(page, 'sealed');
-  assert(!shared.get(article('fiction')).toString().includes('videos'));
+  await sync(page, 'draft');
+  assert(!article('fiction'));
   assert.equal(pushes, 1);
   assert.equal(inventory, after);
+  // Cross-browser editing: a saved draft has no public URL, but opens from
+  // the owner's normal column list. Exercise both the new and the old paths.
+  const visitor = await browser.newPage();
+  const requests = [];
+  await visitor.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) return route.continue();
+    requests.push(url.origin);
+    return route.abort();
+  });
+  for (const section of ['science', 'fiction']) {
+    const editor = section === 'science' ? '/write/' : '/write/fiction/';
+    const column = '/' + section + '/';
+    const title = '草稿标题 ' + section;
+    const body = '只有自己能读的正文';
+    const fresh = await writer();
+    await go(fresh, editor);
+    await fresh.locator('#title').fill(title);
+    await fresh.locator('.ProseMirror').fill(body);
+    await fresh.locator('#submit').click();
+    await fresh.keyboard.press('Escape');
+    await fresh.locator('#publication').waitFor({ state: 'hidden' });
+    await sync(fresh, 'draft');
+    assert(![...shared.values()].some(bytes => bytes.toString().includes(title) || bytes.toString().includes(body)));
+    await visitor.goto(origin + column);
+    assert.equal(await visitor.locator('li[data-draft]').count(), 0);
+    assert(!(await visitor.locator('main').innerText()).includes(title));
+    const second = await writer();
+    await second.goto(origin + column);
+    const link = second.locator('li[data-draft] a').filter({ hasText: title });
+    await link.waitFor();
+    assert.equal(await link.locator('svg').count(), 1);
+    assert(!(await second.locator('main').innerText()).includes(body));
+    await link.click();
+    await second.waitForFunction(text => document.querySelector('#title')?.value === text, title);
+    await second.waitForFunction(() => !document.querySelector('.paper-area').inert);
+    assert.equal(await second.locator('.ProseMirror').innerText(), body);
+    await second.locator('.ProseMirror').fill('第二台设备续写');
+    await sync(second, 'draft');
+    await fresh.goto(origin + column);
+    await fresh.locator('li[data-draft] a').filter({ hasText: title }).click();
+    await fresh.waitForFunction(() => document.querySelector('.ProseMirror')?.innerText === '第二台设备续写' &&
+      !document.querySelector('.paper-area').inert);
+    await sync(fresh, 'public');
+    const url = await fresh.locator('#view').getAttribute('href');
+    assert(url.startsWith(column));
+    const path = 'content' + url + 'index.md';
+    assert(shared.get(path).toString().includes('第二台设备续写'));
+    const editing = await writer();
+    await go(editing, editor + '?open=' + url.split('/')[2]);
+    await editing.waitForFunction(text => document.querySelector('#title')?.value === text &&
+      !document.querySelector('.paper-area').inert, title);
+    await editing.locator('.ProseMirror').fill('公开后修改');
+    await sync(editing, 'public');
+    assert.equal(await editing.locator('#view').getAttribute('href'), url);
+    assert(shared.get(path).toString().includes('公开后修改'));
+    await sync(editing, 'draft');
+    assert(!shared.has(path));
+    await editing.goto(origin + column);
+    await editing.locator('li[data-draft] a').filter({ hasText: title }).waitFor();
+    for (const tab of [fresh, second, editing]) await tab.close();
+  }
+  assert.deepEqual(requests, []);
+  await visitor.close();
   assert.deepEqual(faults, []);
-  console.log('Private, public, sealed, offline retry, multi-client, capacity and deduplication OK');
+  console.log('Private, public, offline retry, multi-client, capacity and deduplication OK');
 }

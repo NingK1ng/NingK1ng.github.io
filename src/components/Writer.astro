@@ -4,6 +4,7 @@ import '../styles/paper-editor.css';
 import '../styles/video.css';
 import Base from '../layouts/Base.astro';
 import TrashIcon from './TrashIcon.astro';
+import DraftIcon from './DraftIcon.astro';
 import { dayOf } from '../lib/writing.js';
 import { displayTitle } from '../lib/entries.js';
 import { getCollection } from 'astro:content';
@@ -95,21 +96,17 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
         </div>
         <div id="videos" class="editor-videos"></div>
       </div>
-      <dialog id="publication" aria-label="Sync">
-        <form id="publication-form">
-          <input id="writing-date" type="date" aria-label="Writing date" required />
-          <fieldset aria-label="Visibility">
-            <label><input type="radio" name="visibility" value="draft" checked /> Private</label>
-            {section === 'fiction' && <label><input type="radio" name="visibility" value="sealed" /> Show reason</label>}
-            <label><input type="radio" name="visibility" value="public" /> Public</label>
-          </fieldset>
-          <textarea id="reason" rows="2" maxlength="1500" aria-label="Public reason" hidden></textarea>
-          <p id="sync-error" role="status"></p>
-          <div class="dialog-actions">
-            <button type="button" id="cancel-sync">Cancel</button>
-            <button type="submit" id="confirm-sync">Sync</button>
-          </div>
-        </form>
+      <dialog id="publication" aria-label="上传">
+        <input id="writing-date" type="date" aria-label="Writing date" required />
+        <button type="button" data-visibility="public">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v4h16v-4M12 15V3m-6 6 6-6 6 6"/></svg>
+          直接发布
+        </button>
+        <button type="button" data-visibility="draft">
+          <DraftIcon />
+          存为草稿
+        </button>
+        <p id="sync-error" role="status"></p>
       </dialog>
       <button type="button" id="forget" class="caption forget" lang="en">Forget this browser</button>
     </div>
@@ -175,6 +172,7 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
     white-space: nowrap; text-overflow: ellipsis;
   }
   #notes button:hover, #notes button:focus-visible { background: var(--empty); }
+  #notes :global(svg) { display: inline-block; width: 13px; height: 13px; margin-left: 6px; vertical-align: -2px; color: var(--soft); }
   #status { color: var(--faint); min-width: 0; }
   #status:empty { display: none; }
   #status.flash { animation: fade-in .5s ease both; }
@@ -188,14 +186,17 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
 
   .forget { display: block; margin: 26px auto 0; color: var(--soft); }
   .forget:hover { color: var(--seal); }
-  dialog { width: min(340px, calc(100% - 32px)); padding: 23px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--paper); }
+  dialog { width: min(210px, calc(100% - 32px)); padding: 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--paper); }
   dialog[open] { animation: rise .25s var(--ease) both; }
   dialog::backdrop { background: rgb(38 42 37 / 12%); }
-  dialog input { accent-color: var(--seal); }
-  dialog fieldset { border: 0; margin: 15px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 9px; font: 13px var(--sans); }
-  dialog textarea { width: 100%; resize: vertical; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); }
-  #sync-error { min-height: 1em; color: var(--seal); font: 12px var(--sans); }
-  .dialog-actions { display: flex; justify-content: flex-end; gap: 15px; }
+  dialog input { width: 100%; box-sizing: border-box; border: 0; border-bottom: 1px solid var(--line); padding: 7px 10px 11px; margin-bottom: 5px; color: var(--soft); background: none; font: 12px var(--sans); }
+  dialog input:focus { outline: none; border-bottom-color: var(--soft); }
+  dialog button { display: flex; align-items: center; width: 100%; padding: 9px 11px; gap: 12px; border-radius: 4px; font: 15px/1.6 var(--serif); transition: background .225s var(--ease); }
+  dialog button:hover, dialog button:focus-visible { background: var(--empty); }
+  dialog button:disabled { color: var(--faint); cursor: progress; }
+  dialog :global(svg) { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  #sync-error { margin: 6px 11px; color: var(--seal); font: 12px/1.5 var(--sans); }
+  #sync-error:empty { display: none; }
 
   @container (width < 620px) {
     .where { column-gap: 8px; }

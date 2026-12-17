@@ -1,7 +1,7 @@
 import { createRepo, REPO, toBase64 } from '../lib/github.js';
 import { countWritten, shortDay, writingDay } from '../lib/writing.js';
 import { redeem } from '../lib/device.js';
-import { activityRecorder, activityTotals, importPublic, mergeActivity, readWriterNote, readWriterTrash, synchronizeWriter } from '../lib/writer-sync.js';
+import { activityRecorder, activityTotals, importPublic, mergeActivity, noteHash, readWriterNote, readWriterTrash, synchronizeWriter } from '../lib/writer-sync.js';
 import { createVideoEditor, isVideoFile } from '../lib/video-editor.js';
 import { MAX_VIDEO_BYTES, resolveVideo } from '../lib/video-storage.js';
 import { bindWriterVoice, localVoiceCommand } from '../lib/writer-voice.js';
@@ -15,7 +15,8 @@ const directory = `content/${section}`;
 const raw = `https://raw.githubusercontent.com/${REPO}/main/${directory}`;
 const title = $('title');
 const dialog = $('publication');
-const form = $('publication-form');
+const actions = dialog.querySelectorAll('[data-visibility]');
+const date = $('writing-date');
 const status = $('status');
 const blobs = new Map();
 const ledger = activityRecorder();
@@ -190,7 +191,7 @@ function listNotes() {
   const list = $('notes');
   list.querySelectorAll('[data-private]').forEach(button => button.remove());
   const local = [...cached.values()].filter(note => note.section === section && note.visibility !== 'trashed' && (note.body || note.title || note.videos?.length) &&
-    !list.querySelector(`[data-target="${String(note.slug ?? '').replace(/[^0-9-]/g, '')}"]`));
+    (note.visibility !== 'public' || !list.querySelector(`[data-target="${String(note.publishedSlug || note.slug || '').replace(/[^0-9-]/g, '')}"]`)));
   local.sort((left, right) => right.day.localeCompare(left.day));
   for (const note of local) {
     const button = document.createElement('button');
@@ -198,6 +199,10 @@ function listNotes() {
     button.dataset.target = note.id;
     button.dataset.private = '';
     button.textContent = [shortDay(note.day), note.title].filter(Boolean).join(' ');
+    if (note.visibility === 'draft') {
+      button.append(dialog.querySelector('[data-visibility="draft"] svg').cloneNode(true));
+      button.setAttribute('aria-label', button.textContent + ' · 草稿');
+    }
     list.prepend(button);
   }
 }
@@ -208,12 +213,27 @@ async function publicNote(target) {
   const head = await client.head();
   const path = `${directory}/${target}/index.md`;
   const published = await importPublic('public-' + section + '-' + target, section, target, await client.read(path, head.commit));
-  const remote = await readWriterNote({ token: localStorage.getItem(TOKEN), existingKey: state.key }, published.id).catch(() => null);
-  if (!remote || remote.section !== section || remote.visibility === 'trashed') return published;
+  return loadNote(published.id, cached.get(published.id), published);
+}
+
+async function loadNote(id, local, published) {
+  if (local && local.section !== section) throw new Error('Wrong section');
+  // Prefer unsent edits on this device. Never advance their base to a newer
+  // remote revision: doing so would overwrite the other copy on the next save.
+  const base = state.bases?.[id];
+  if (local && (!editor || !base || await noteHash(await prepare(local)) !== base)) return local;
+  const remote = await readWriterNote({ token: localStorage.getItem(TOKEN), existingKey: state.key }, id)
+    .catch(() => null);
+  if (!remote) {
+    if (local || published) return local ?? published;
+    throw new Error('Draft unavailable');
+  }
+  if (remote.section !== section || remote.visibility === 'trashed') throw new Error('Draft unavailable');
   const { privateRevision, ...note } = remote;
-  state.bases = { ...state.bases, [note.id]: privateRevision };
+  if (local && privateRevision === base) return local;
+  state.bases = { ...state.bases, [id]: privateRevision };
   await write('state', state);
-  return { ...note, slug: published.slug, originalHash: note.originalHash || published.originalHash };
+  return { ...note, publishedSlug: published?.slug ?? local?.publishedSlug };
 }
 
 async function restoreImages(note) {
@@ -241,7 +261,7 @@ async function showDraft(note) {
   showCount();
 }
 
-async function open(target) {
+async function open(target, privateLink = false) {
   if (opening || sending) return;
   opening = true;
   $('open').open = false;
@@ -250,10 +270,15 @@ async function open(target) {
     await Promise.all([imageWork, videos.flush()]);
     if (draft && editor) await save();
     document.querySelector('.paper-area').inert = true;
-    const found = target ? (cached.get(target) ?? [...cached.values()].find(note => note.section === section && note.slug === target)) : null;
-    const candidate = found ?? (target ? await publicNote(target) : fresh());
-    await showDraft(cached.get(candidate.id) ?? candidate);
+    const found = cached.get(target) ?? [...cached.values()].find(note => note.section === section &&
+      target && (note.slug === target || note.publishedSlug === target));
+    let candidate;
+    if (!target) candidate = fresh();
+    else if (privateLink || found) candidate = await loadNote(found?.id ?? target, found);
+    else candidate = await publicNote(target);
+    await showDraft(candidate);
     await save();
+    page.classList.remove('submitted');
     setStatus();
     document.querySelector('.paper-area').inert = false;
     editor.focus();
@@ -313,14 +338,14 @@ async function prepare(note) {
   return { ...note, assets, voice: editor.matchVoice(note.body, note.voice) };
 }
 
-async function sync(trash = false) {
+async function sync(visibility) {
   if (sending || opening || !draft) return;
-  const visibility = trash ? 'trashed' : form.elements.visibility.value;
-  const reason = $('reason').value.trim();
-  if (visibility === 'sealed' && !reason) return;
+  const trash = visibility === 'trashed';
+  if (!trash && (!dialog.open || !date.reportValidity())) return;
   sending = true;
-  $('confirm-sync').disabled = true;
-  $('cancel-sync').disabled = true;
+  for (const button of actions) button.disabled = true;
+  date.disabled = true;
+  page.classList.remove('submitted');
   $('sync-error').textContent = 'Syncing…';
   const trashButton = $('trash-note');
   if (trashButton) trashButton.disabled = true;
@@ -332,19 +357,14 @@ async function sync(trash = false) {
     // The private sync may succeed before the public upload fails. In that
     // case only a new explicit confirmation on this draft should retry it.
     if (visibility === 'public' && draft.videos?.length) draft.pendingVideoEdit = true;
-    Object.assign(draft, { visibility, reason: visibility === 'sealed' ? reason : '', day: trash ? draft.day : $('writing-date').value });
+    Object.assign(draft, { visibility, reason: '', day: trash ? draft.day : date.value });
     await save();
     const records = await transact('writer', 'readonly', store => store.getAll());
-    // Attaching a file to a previously public draft is not consent to upload
-    // it when the author syncs a different piece.
-    const protectedIds = records.filter(item => item?.pendingVideoEdit && item.id !== draft.id).map(item => item.id);
-    const local = trash ? [draft] : records.filter(item => item?.id && !protectedIds.includes(item.id) &&
-      (item.body || item.title || item.videos?.length || state.bases?.[item.id]));
     const events = mergeActivity(...records.filter(item => item?.events).map(item => item.events), ledger.events);
     const tokens = localStorage.getItem(TOKEN);
     const result = await synchronizeWriter({
-      token: tokens, state, protectedIds, primaryId: draft.id, loadVideo: videos.loadVideo,
-      notes: await Promise.all(local.map(prepare)), events,
+      token: tokens, state, primaryId: draft.id, loadVideo: videos.loadVideo,
+      notes: [await prepare(draft)], events,
       apply: async notes => {
         await transact('writer', 'readwrite', store => {
           for (const note of notes) store.put({ ...note, pending: [] }, 'note:' + note.id);
@@ -361,18 +381,19 @@ async function sync(trash = false) {
       // reason or assets. Do not write old metadata back over the received note.
       await showDraft(cached.get(id) ?? result.notes[id]);
     }
-    if (!result.conflicts[id] && !result.outcome[id]?.conflict && !result.failures.includes(id)) {
+    const receipt = result.outcome[id];
+    const conflict = result.failures.includes(id) || receipt?.visibility !== visibility;
+    if (!conflict) {
       delete draft.pendingVideoEdit;
+      if (receipt.slug) draft.publishedSlug = receipt.slug;
     }
     await save();
     listNotes();
     dialog.close();
-    const receipt = result.outcome[id];
-    if (receipt?.visibility === 'public') {
+    if (!conflict && receipt?.visibility === 'public') {
       $('view').href = `/${section}/${receipt.slug}/`;
       page.classList.add('submitted');
     }
-    const conflict = Object.keys(result.conflicts).length || Object.values(result.outcome).some(item => item.conflict);
     if (trash && !conflict && receipt?.visibility === 'trashed') location.assign('/write/?trash');
     else setStatus(conflict ? 'Versions kept' : 'Synced', conflict ? 'refused' : 'done');
     showCount();
@@ -383,16 +404,10 @@ async function sync(trash = false) {
     else $('sync-error').textContent = message;
   } finally {
     sending = false;
-    $('confirm-sync').disabled = false;
-    $('cancel-sync').disabled = false;
+    for (const button of actions) button.disabled = false;
+    date.disabled = false;
     if (trashButton) trashButton.disabled = false;
   }
-}
-
-function visibilityChanged() {
-  const sealed = form.elements.visibility.value === 'sealed';
-  $('reason').hidden = !sealed;
-  $('reason').required = sealed;
 }
 
 async function showSync() {
@@ -400,12 +415,12 @@ async function showSync() {
   if (voice.active && !await voice.finish()) return;
   try { await videos.flush(); } catch { return; }
   if (sending || opening || dialog.open) return;
-  $('writing-date').value = draft.day;
-  form.elements.visibility.value = draft.visibility === 'trashed' ? 'draft' : draft.visibility ?? 'draft';
-  $('reason').value = draft.reason ?? '';
+  date.value = draft.day;
+  const empty = !title.value.trim() && !editor.value.trim() && !draft.videos?.length;
+  for (const button of actions) button.disabled = empty && !state.bases?.[draft.id];
   $('sync-error').textContent = '';
-  visibilityChanged();
   dialog.showModal();
+  dialog.focus({ preventScroll: true });
 }
 
 title.addEventListener('input', changed);
@@ -420,16 +435,18 @@ document.addEventListener('click', event => {
 $('pick-image').addEventListener('click', () => $('image-file').click());
 $('image-file').addEventListener('change', event => { addFiles(event.target.files); event.target.value = ''; });
 $('submit').addEventListener('click', showSync);
-$('trash-note')?.addEventListener('click', () => sync(true));
-$('cancel-sync').addEventListener('click', () => dialog.close());
+$('trash-note')?.addEventListener('click', () => sync('trashed'));
+for (const button of actions) button.addEventListener('click', () => sync(button.dataset.visibility));
+dialog.addEventListener('click', event => {
+  if (sending || event.target !== dialog) return;
+  const rect = dialog.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+});
 dialog.addEventListener('cancel', event => { if (sending) event.preventDefault(); });
-form.addEventListener('input', visibilityChanged);
-form.addEventListener('submit', event => { event.preventDefault(); sync(); });
 addEventListener('keydown', event => {
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && page.dataset.state === 'ready' && !event.isComposing) {
     event.preventDefault();
-    if (dialog.open) form.requestSubmit();
-    else showSync();
+    if (!dialog.open) showSync();
   }
 });
 
@@ -522,11 +539,13 @@ async function start() {
     }
     await showDraft(remembered ?? fresh());
     if (remembered) await save();
-    page.dataset.state = 'ready';
+    const draftId = new URLSearchParams(location.hash.slice(1)).get('draft');
     history.replaceState(null, '', location.pathname);
-    if (params.has('open')) await open(params.get('open'));
+    if (draftId) await open(draftId, true);
+    else if (params.has('open')) await open(params.get('open'));
     else if (params.has('new')) await open(null);
-    else editor.focus();
+    page.dataset.state = 'ready';
+    editor.focus();
   } catch {
     $('gate-note').textContent = 'Could not start the editor';
     page.dataset.state = 'locked';
