@@ -134,12 +134,11 @@ const wrappingKey = async (token) =>
 
 async function readWriterIndex({ token, request, existingKey }) {
   const repo = createRepo({ token, repo: PRIVATE_REPO, branch, ...(request && { fetch: request }) });
-  if ((await repo.call('GET', ''))?.private !== true) throw new GitHubError(403, 'Private writing storage unavailable');
-  const ref = await repo.call('GET', 'git/ref/heads/' + branch);
+  const [info, ref] = await Promise.all([repo.call('GET', ''), repo.call('GET', 'git/ref/heads/' + branch)]);
+  if (info?.private !== true) throw new GitHubError(403, 'Private writing storage unavailable');
   if (!ref) return null;
   const commit = ref.object.sha;
-  const wrapped = await repo.read(keyPath, commit);
-  const encryptedIndex = await repo.read(indexPath, commit);
+  const [wrapped, encryptedIndex] = await Promise.all([repo.read(keyPath, commit), repo.read(indexPath, commit)]);
   if (wrapped !== null && !encryptedIndex) throw new Error('Missing writing index');
   if (!encryptedIndex) return null;
   let secret;
@@ -168,7 +167,16 @@ function summary(note, revision) {
   return { revision, section, visibility, ...(visibility === 'draft' && { day, title }) };
 }
 
-export async function readWriterDrafts(options, section) {
+function draftRow(id, revision, item) {
+  if (item?.visibility === 'draft' && sections.includes(item.section) && validDay(item.day) && typeof item.title === 'string') {
+    return { id, revision, section: item.section, day: item.day, title: item.title };
+  }
+}
+
+const newestFirst = (a, b) => b.day.localeCompare(a.day) || b.id.localeCompare(a.id);
+
+// Both columns share one encrypted index and one revision snapshot.
+export async function readDraftIndex(options) {
   const index = await readWriterIndex(options);
   if (!index) return [];
   const { repo, commit, key, revisions, summaries } = index;
@@ -180,12 +188,24 @@ export async function readWriterDrafts(options, section) {
       if (!idPattern.test(id)) return;
       const item = summaries[id]?.revision === revision ? summaries[id]
         : await readEncryptedNote(repo, commit, key, id, revision);
-      if (item.section === section && item.visibility === 'draft' && validDay(item.day)) {
-        drafts.push({ id, day: item.day, title: item.title });
-      }
+      const row = draftRow(id, revision, item);
+      if (row) drafts.push(row);
     }));
   }
-  return drafts.sort((a, b) => b.day.localeCompare(a.day) || b.id.localeCompare(a.id));
+  return drafts.sort(newestFirst);
+}
+
+export async function readWriterDrafts(options, section) {
+  return (await readDraftIndex(options)).filter(row => row.section === section).map(({ id, day, title }) => ({ id, day, title }));
+}
+
+const cachePath = 'browser/draft-list-v1';
+export async function sealDraftIndex(token, rows) {
+  return encrypt(await wrappingKey(token), cachePath, JSON.stringify({ time: Date.now(), rows }));
+}
+
+export async function openDraftIndex(token, text) {
+  return JSON.parse(await decrypt(await wrappingKey(token), cachePath, text));
 }
 
 export async function readWriterTrash(options) {
@@ -275,6 +295,16 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
     const loaded = await Promise.all(missing.map(async id =>
       [id, await readEncryptedNote(repo, commit, key, id, revisions[id])]));
     result = { key: secret, activity, revisions, notes: { ...Object.fromEntries(loaded), ...written }, conflicts, publishable };
+    if (primaryId) {
+      const rows = [];
+      for (const [id, revision] of Object.entries(revisions)) {
+        const item = summaries[id]?.revision === revision ? summaries[id] : result.notes[id];
+        if (!item) return changes; // An older writer omitted summaries. Keep the last complete list.
+        const row = draftRow(id, revision, item);
+        if (row) rows.push(row);
+      }
+      result.draftIndex = rows.sort(newestFirst);
+    }
     return changes;
   });
   return result;
@@ -513,7 +543,7 @@ export async function synchronizeWriter({ token, request, state, notes, events, 
     token, request, loadVideo, primaryId, notes: Object.values(result.publishable), events: result.activity,
   });
   await persist({ ...next, voiceTotals: publication.voiceTotals });
-  return { ...publication, received: received.map(note => note.id), conflicts: result.conflicts, failures: [...failures], notes: result.notes };
+  return { ...publication, received: received.map(note => note.id), conflicts: result.conflicts, failures: [...failures], notes: result.notes, draftIndex: result.draftIndex };
 }
 
 export async function importPublic(id, section, slug, text) {

@@ -42,6 +42,7 @@ function showToday(notes) {
 }
 
 if (token) {
+  import('./draft-index.js').then(({ refreshDrafts }) => refreshDrafts(token)).catch(() => {});
   import('./live-counts.js').then(({ startCounts }) => startCounts(list, dayRow));
   const client = createRepo({ token });
   let saved = {};

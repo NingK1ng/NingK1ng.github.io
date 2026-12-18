@@ -31,7 +31,7 @@ const recent = JSON.stringify(Object.fromEntries(Array.from({ length: 8 }, (_, i
 const grids = spans.map(span => heatmapGrid(span, today, counts, listed, shade));
 ---
 <figure class:list={['heatmap', tone]}>
-  <span class="caption" lang="en" aria-describedby={`${tone}-motto`}>{label}</span>
+  <a class="caption" href={href} lang="en" aria-describedby={`${tone}-motto`}>{label}</a>
   <p class="today" lang="en"><span class="n" data-recent={recent}>{(counts[today] ?? 0).toLocaleString('en-US')}</span> <span class="caption">characters today</span></p>
   {grids.map((grid) => (
     <div class="hm" data-span={grid.key} data-today={today} style={`--weeks: ${grid.weeks}`} lang="en">

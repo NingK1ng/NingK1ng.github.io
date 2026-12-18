@@ -97,7 +97,6 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
         trigger.addEventListener('pointerleave', (event) => {
           if (event.pointerType !== 'touch') hide();
         });
-        // The activity labels only reveal their line. Navigation and holds belong to links.
         if (!(trigger instanceof HTMLAnchorElement)) continue;
         const link = trigger;
         link.addEventListener('focus', () => {
@@ -106,13 +105,14 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
         link.addEventListener('blur', hide);
         link.addEventListener('click', (event) => {
           if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-          if (motto === fictionMotto) {
-            if (location.pathname === link.pathname) {
-              event.preventDefault();
-              holdFiction();
-            } else {
-              try { sessionStorage.setItem(fictionClick, String(Date.now() + 30_000)); } catch {}
-            }
+          if (link.matches('nav .here') && location.pathname === link.pathname) {
+            event.preventDefault();
+            if (motto === fictionMotto) holdFiction();
+            if (location.hash) history.replaceState(history.state, '', location.pathname + location.search);
+            window.scrollTo(0, 0);
+            window.dispatchEvent(new Event('refresh-column'));
+          } else if (motto === fictionMotto) {
+            try { sessionStorage.setItem(fictionClick, String(Date.now() + 30_000)); } catch {}
           } else if (link.classList.contains('name') && location.pathname === link.pathname && matchMedia('(hover: none)').matches && event.detail) {
             event.preventDefault();
             if (motto.classList.contains('open')) hide();

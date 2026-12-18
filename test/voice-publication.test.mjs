@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toBase64 } from '../src/lib/github.js';
+import { openDraftIndex, readDraftIndex, sealDraftIndex } from '../src/lib/writer-sync.js';
 import { countVoiceByDay, reconcileVoice } from '../src/lib/voice-count.js';
 import { PRIVATE_REPO, liveCounts, previousDictation, readWriterDrafts, readWriterNote, readWriterTrash, syncActivity, syncPrivate, syncPublic, synchronizeWriter } from '../src/lib/writer-sync.js';
 
@@ -123,6 +124,25 @@ test('draft lists are private, scoped to a column, and read without fetching bod
   await assert.rejects(readWriterDrafts({ token, request: async () => ({
     ok: true, status: 200, json: async () => ({ private: false }),
   }) }, 'science'), { status: 403 });
+});
+
+test('the encrypted column cache follows confirmed saves and is bound to the unlocking token', async () => {
+  const { request } = repositories();
+  const token = 'local-test';
+  const science = { ...note, visibility: 'draft', body: '正文', title: '私密标题' };
+  const fiction = { ...science, section: 'fiction', id: 'fiction1' };
+  const first = await syncPrivate({ token, request, primaryId: science.id, notes: [science, fiction] });
+  const rows = await readDraftIndex({ token, request });
+  assert.deepEqual(first.draftIndex, rows);
+  assert.equal(rows.length, 2);
+  assert(!JSON.stringify(rows).includes(science.body));
+  const sealed = await sealDraftIndex(token, rows);
+  assert(!sealed.includes(science.title));
+  assert.deepEqual((await openDraftIndex(token, sealed)).rows, rows);
+  await assert.rejects(openDraftIndex('different-token', sealed));
+  const next = await syncPrivate({ token, request, primaryId: science.id,
+    notes: [{ ...science, base: first.revisions[science.id], visibility: 'trashed' }] });
+  assert.deepEqual(next.draftIndex.map(row => row.id), [fiction.id]);
 });
 
 test('only the chosen note is sent, edited, withdrawn and republished at its original address', async () => {

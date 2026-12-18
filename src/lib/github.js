@@ -27,6 +27,7 @@ export function createRepo({ token, repo = REPO, branch = 'main', api = 'https:/
   async function call(method, path, body) {
     const response = await request(`${api}/repos/${repo}${path ? '/' + path : ''}`, {
       method,
+      ...(method === 'GET' && { cache: 'no-cache' }),
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github+json',

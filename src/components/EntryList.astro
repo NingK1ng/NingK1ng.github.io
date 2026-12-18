@@ -1,4 +1,5 @@
 ---
+import { createHash } from 'node:crypto';
 import { continuationOf, shortDay } from '../lib/writing.js';
 import DraftIcon from './DraftIcon.astro';
 
@@ -7,6 +8,7 @@ const { entries, section } = Astro.props as { entries: Entry[]; section: 'scienc
 
 // Newest first, under the year; the first entry of each day carries the day as its anchor.
 const sorted = [...entries].sort((a, b) => b.day.localeCompare(a.day) || b.key.localeCompare(a.key));
+const revision = createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
 const years = new Map<string, Entry[]>();
 for (const entry of sorted) years.set(entry.day.slice(0, 4), [...(years.get(entry.day.slice(0, 4)) ?? []), entry]);
 const anchored = new Set<string>();
@@ -34,7 +36,7 @@ const anchor = (day: string) => (anchored.has(day) ? undefined : (anchored.add(d
     </ol>
   </section>
 ))}
-<template id="draft-row" data-section={section}>
+<template id="draft-row" data-section={section} data-revision={revision}>
   <li class="entry rise" data-draft>
     <a>
       <span class="d"></span>
@@ -45,6 +47,7 @@ const anchor = (day: string) => (anchored.has(day) ? undefined : (anchored.add(d
 </template>
 
 <style>
+  :global(.owner) .empty:not([data-confirmed]) { display: none; }
   .draft-icon { display: inline-flex; align-self: center; margin-left: -6px; color: var(--soft); }
 </style>
 
@@ -56,11 +59,17 @@ const anchor = (day: string) => (anchored.has(day) ? undefined : (anchored.add(d
   const list = template.parentElement!;
   const empty = list.querySelector<HTMLElement>('.empty');
   let generation = 0;
+  let owner: string | null = null;
+  let shown = '';
 
   function clearDrafts() {
     generation++;
+    shown = '';
     list.querySelectorAll('[data-draft]').forEach(node => node.remove());
-    if (empty) empty.hidden = false;
+    if (empty) {
+      empty.hidden = false;
+      delete empty.dataset.confirmed;
+    }
   }
 
   function insertDraft({ id, day, title }: { id: string; day: string; title: string }) {
@@ -92,24 +101,59 @@ const anchor = (day: string) => (anchored.has(day) ? undefined : (anchored.add(d
     const older = Array.from(rows.children).find(el => el.getAttribute('data-day')! < day);
     if (!document.getElementById(day)) row.id = day;
     rows.insertBefore(row, older ?? null);
-    if (empty) empty.hidden = true;
   }
 
-  async function loadDrafts() {
-    clearDrafts();
-    const version = generation;
-    try {
-      const token = localStorage.getItem('write:token');
-      if (!token) return;
-      const { readWriterDrafts } = await import('../lib/writer-sync.js');
-      const drafts = await readWriterDrafts({ token }, section);
+  type Draft = { id: string; day: string; title: string; section: string };
+  async function loadDrafts(cacheOnly = false) {
+    let token: string | null = null;
+    try { token = localStorage.getItem('write:token'); } catch { /* Public view. */ }
+    document.documentElement.classList.toggle('owner', Boolean(token));
+    if (token !== owner) clearDrafts();
+    owner = token;
+    if (!token) return;
+    const version = ++generation;
+    const { cachedDraftIndex, refreshDrafts } = await import('../scripts/draft-index.js');
+    if (version !== generation) return;
+    function render(rows: Draft[], confirmed: boolean) {
       if (generation !== version || localStorage.getItem('write:token') !== token) return;
-      drafts.forEach(insertDraft);
-    } catch { /* Keep the public list usable when the private store is offline. */ }
+      const drafts = rows.filter(row => row.section === section);
+      const signature = JSON.stringify(drafts.map(({ id, day, title }) => [id, day, title]));
+      if (shown !== signature) {
+        shown = signature;
+        list.querySelectorAll('[data-draft]').forEach(node => node.remove());
+        drafts.forEach(insertDraft);
+      }
+      if (empty) {
+        empty.hidden = drafts.length > 0;
+        empty.toggleAttribute('data-confirmed', confirmed);
+      }
+    }
+    if (cacheOnly) {
+      const cached = await cachedDraftIndex(token);
+      render(cached?.rows ?? [], Boolean(cached));
+    } else await refreshDrafts(token, render);
+  }
+
+  // Back/forward can restore a snapshot from before the latest deployment.
+  // Keep it intact unless the public entries actually changed.
+  async function refreshColumn() {
+    loadDrafts();
+    try {
+      const response = await fetch(location.pathname, { cache: 'no-cache' });
+      if (!response.ok) return;
+      const html = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const revision = html.querySelector<HTMLElement>('#draft-row')?.dataset.revision;
+      if (revision && revision !== template.dataset.revision) location.reload();
+    } catch { /* Keep the restored page available offline. */ }
   }
 
   window.addEventListener('pagehide', clearDrafts);
-  window.addEventListener('pageshow', event => { if (event.persisted) loadDrafts(); });
-  window.addEventListener('storage', event => { if (!event.key || event.key === 'write:token') loadDrafts(); });
+  window.addEventListener('pageshow', event => { if (event.persisted) refreshColumn(); });
+  window.addEventListener('storage', event => {
+    if (!event.key || event.key === 'write:token') loadDrafts();
+    else if (event.key === 'write:draft-index') loadDrafts(true);
+  });
+  window.addEventListener('online', refreshColumn);
+  window.addEventListener('refresh-column', refreshColumn);
   loadDrafts();
 </script>

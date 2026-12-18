@@ -404,8 +404,8 @@ async function checkPublication(origin, examples) {
     } else if (!path.startsWith('git/refs/heads/')) throw Error(path);
     return reply({ sha });
   }
-  async function writer() {
-    const page = await browser.newPage();
+  async function writer(context = browser) {
+    const page = await context.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror', error => faults.push(error.message));
     await page.route('**/*', intercept);
@@ -495,7 +495,8 @@ async function checkPublication(origin, examples) {
     const column = '/' + section + '/';
     const title = '草稿标题 ' + section;
     const body = '只有自己能读的正文';
-    const fresh = await writer();
+    const ownerContext = await browser.newContext();
+    const fresh = await writer(ownerContext);
     await go(fresh, editor);
     await fresh.locator('#title').fill(title);
     await fresh.locator('.ProseMirror').fill(body);
@@ -504,11 +505,26 @@ async function checkPublication(origin, examples) {
     await fresh.locator('#publication').waitFor({ state: 'hidden' });
     await sync(fresh, 'draft');
     assert(![...shared.values()].some(bytes => bytes.toString().includes(title) || bytes.toString().includes(body)));
+    // Re-enter the column with the private service unreachable. The local
+    // snapshot must already reflect the save and carry no plaintext titles.
+    const cached = await fresh.evaluate(() => localStorage.getItem('write:draft-index'));
+    assert(cached && !cached.includes(title) && !cached.includes(body));
+    const sameBrowser = await fresh.context().newPage();
+    await sameBrowser.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+    await sameBrowser.goto(origin + column);
+    const cachedLink = sameBrowser.locator('li[data-draft] a').filter({ hasText: title });
+    await cachedLink.waitFor({ timeout: 2000 });
+    assert.equal(await sameBrowser.locator('.empty').isVisible(), false);
     await visitor.goto(origin + column);
     assert.equal(await visitor.locator('li[data-draft]').count(), 0);
     assert(!(await visitor.locator('main').innerText()).includes(title));
     const second = await writer();
+    let resume;
+    const waitForNetwork = new Promise(resolve => { resume = resolve; });
+    await second.route('**/bai-relay', async route => { await waitForNetwork; await route.fallback(); });
     await second.goto(origin + column);
+    assert.equal(await second.locator('.empty').isVisible(), false);
+    resume();
     const link = second.locator('li[data-draft] a').filter({ hasText: title });
     await link.waitFor();
     assert.equal(await link.locator('svg').count(), 1);
@@ -527,7 +543,17 @@ async function checkPublication(origin, examples) {
     await fresh.waitForFunction(() => document.querySelector('.paper-image img')?.naturalWidth === 1000);
     const ratio = await fresh.locator('.paper-image').evaluate(el => el.getBoundingClientRect().width / el.parentElement.clientWidth);
     assert(Math.abs(ratio - 0.5) < 0.005);
+    let checksForPage = 0;
+    await fresh.route(origin + column + '*/', route => {
+      if (route.request().method() !== 'HEAD') return route.fallback();
+      return route.fulfill({ status: ++checksForPage === 1 ? 404 : 200 });
+    });
     await sync(fresh, 'public');
+    await cachedLink.waitFor({ state: 'detached' });
+    await sameBrowser.close();
+    assert.equal(await fresh.locator('#view').isVisible(), false);
+    await fresh.locator('#view').waitFor({ timeout: 6500 });
+    assert.equal(checksForPage, 2);
     const url = await fresh.locator('#view').getAttribute('href');
     assert(url.startsWith(column));
     const path = 'content' + url + 'index.md';
@@ -547,6 +573,7 @@ async function checkPublication(origin, examples) {
     await editing.goto(origin + column);
     await editing.locator('li[data-draft] a').filter({ hasText: title }).waitFor();
     for (const tab of [fresh, second, editing]) await tab.close();
+    await ownerContext.close();
   }
   assert.deepEqual(requests, []);
   await visitor.close();

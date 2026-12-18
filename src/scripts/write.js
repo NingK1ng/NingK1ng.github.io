@@ -4,6 +4,7 @@ import { countWritten, shortDay, writingDay } from '../lib/writing.js';
 import { redeem } from '../lib/device.js';
 import { activityRecorder, liveCounts, importPublic, mergeActivity, noteHash, readWriterNote, readWriterTrash, synchronizeWriter } from '../lib/writer-sync.js';
 import { acknowledged, counted, readActivity, watchActivity, withWriterLock } from './checkins.js';
+import { cachedDraftIndex, rememberDrafts } from './draft-index.js';
 import { createVideoEditor, isVideoFile } from '../lib/video-editor.js';
 import { MAX_VIDEO_BYTES, resolveVideo } from '../lib/video-storage.js';
 import { bindWriterVoice, localVoiceCommand } from '../lib/writer-voice.js';
@@ -57,6 +58,31 @@ function setStatus(text = '', kind = '') {
   status.dataset.kind = kind;
 }
 
+// A successful repository commit can precede the new Pages route by a
+// minute. Do not offer a link to a page that still returns 404.
+let publication = 0;
+function hideView() {
+  publication++;
+  page.classList.remove('submitted');
+}
+
+async function offerView(slug) {
+  const version = ++publication;
+  const path = `/${section}/${slug}/`;
+  $('view').href = path;
+  for (const delay of [0, 3000, 7000, 10000, 15000, 15000, 20000, 25000, 30000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    if (version !== publication) return;
+    try {
+      const response = await fetch(path, { method: 'HEAD', cache: 'no-store' });
+      if (response.ok && version === publication) {
+        page.classList.add('submitted');
+        return;
+      }
+    } catch { /* Retry while the author remains on this version. */ }
+  }
+}
+
 const videoMessages = {
   VIDEO_UNAVAILABLE: 'Video storage unavailable',
   VIDEO_UPLOAD: 'Could not upload the video',
@@ -80,7 +106,7 @@ const videos = createVideoEditor($('videos'), {
     const pending = draft.pendingVideoEdit;
     draft.videos = list;
     if (list.length !== previous.length || list.some((v, i) => v.id !== previous[i]?.id)) draft.pendingVideoEdit = true;
-    page.classList.remove('submitted');
+    hideView();
     setStatus();
     const removed = previous.filter(old => !list.some(item => item.id === old.id));
     try { await save(attachment, removed); }
@@ -131,7 +157,9 @@ function save(attachment, removed = []) {
   draft.voice = editor.voice;
   const snapshot = structuredClone(draft);
   const stores = attachment || removed.length ? ['writer', 'images'] : 'writer';
-  saving = saving.catch(() => {}).then(() => transact(stores, 'readwrite', store => {
+  // IndexedDB orders writes to the same store. Queue them immediately:
+  // waiting for the previous completion event loses keystrokes on navigation.
+  saving = transact(stores, 'readwrite', store => {
     if (attachment) store.transaction.objectStore('images').put(attachment.local, videoKey(attachment.video));
     store.put(snapshot, 'note:' + snapshot.id);
     if (removed.length) releaseVideos(store.transaction, removed);
@@ -140,12 +168,14 @@ function save(attachment, removed = []) {
       const eventKey = Object.keys(ledger.events)[0].slice(0, 36);
       store.put({ events: structuredClone(ledger.events) }, 'activity:' + eventKey);
     }
-  })).then(() => { cached.set(snapshot.id, snapshot); });
+    // Video removal still needs to issue deletes from its read callback.
+    if (!removed.length) store.transaction.commit?.();
+  }).then(() => { cached.set(snapshot.id, snapshot); });
   return saving;
 }
 
 function changed() {
-  page.classList.remove('submitted');
+  hideView();
   setStatus();
   showCount();
   return save().catch(() => setStatus('Could not save', 'refused'));
@@ -180,10 +210,8 @@ function listNotes() {
 
 async function publicNote(target) {
   if (!/^\d{4}-\d{2}-\d{2}(?:-\d+)?$/.test(target)) throw new Error('Invalid article');
-  const client = repo();
-  const head = await client.head();
   const path = `${directory}/${target}/index.md`;
-  const published = await importPublic('public-' + section + '-' + target, section, target, await client.read(path, head.commit));
+  const published = await importPublic('public-' + section + '-' + target, section, target, await repo().read(path, 'main'));
   return loadNote(published.id, cached.get(published.id), published);
 }
 
@@ -192,7 +220,13 @@ async function loadNote(id, local, published) {
   // Prefer unsent edits on this device. Never advance their base to a newer
   // remote revision: doing so would overwrite the other copy on the next save.
   const base = state.bases?.[id];
-  if (local && (!editor || !base || await noteHash(await prepare(local)) !== base)) return local;
+  if (local && !base) return local;
+  if (local && local.visibility === 'draft' && !published) {
+    const index = await cachedDraftIndex(localStorage.getItem(TOKEN));
+    if (index && Date.now() - index.time < 30_000 &&
+        index.rows.some(row => row.section === section && row.id === id && row.revision === base)) return local;
+  }
+  if (local && await noteHash(await prepare(local)) !== base) return local;
   const remote = await readWriterNote({ token: localStorage.getItem(TOKEN), existingKey: state.key }, id)
     .catch(() => null);
   if (!remote) {
@@ -249,11 +283,13 @@ async function open(target, privateLink = false) {
     else candidate = await publicNote(target);
     await showDraft(candidate);
     await save();
-    page.classList.remove('submitted');
+    history.replaceState({ note: draft.id }, '', location.pathname);
+    hideView();
     setStatus();
     document.querySelector('.paper-area').inert = false;
     editor.focus();
   } catch (error) {
+    if (!editor) await showDraft(fresh());
     setStatus(videoMessages[error.code] ?? 'Could not open it', 'refused');
   } finally {
     document.querySelector('.paper-area').inert = false;
@@ -306,7 +342,7 @@ async function prepare(note) {
     if (!blob) throw new Error('Missing image');
     assets[name] = toBase64(new Uint8Array(await blob.arrayBuffer()));
   }
-  return { ...note, assets, voice: editor.matchVoice(note.body, note.voice) };
+  return { ...note, assets, voice: editor ? editor.matchVoice(note.body, note.voice) : note.voice };
 }
 
 async function sync(visibility) {
@@ -316,7 +352,7 @@ async function sync(visibility) {
   sending = true;
   for (const button of actions) button.disabled = true;
   date.disabled = true;
-  page.classList.remove('submitted');
+  hideView();
   $('sync-error').textContent = 'Syncing…';
   const trashButton = $('trash-note');
   if (trashButton) trashButton.disabled = true;
@@ -332,8 +368,9 @@ async function sync(visibility) {
     await save();
     const result = await withWriterLock(async () => {
       const latest = await readActivity();
+      const token = localStorage.getItem(TOKEN);
       const result = await synchronizeWriter({
-        token: localStorage.getItem(TOKEN), state: { ...state, key: state.key || latest.key },
+        token, state: { ...state, key: state.key || latest.key },
         primaryId: draft.id, loadVideo: videos.loadVideo,
         notes: [await prepare(draft)], events: mergeActivity(latest.known, latest.local, ledger.events),
         apply: async notes => {
@@ -345,6 +382,7 @@ async function sync(visibility) {
         },
         persist: async next => { await write('state', next); state = next; },
       });
+      await rememberDrafts(token, result.draftIndex);
       await acknowledged({ key: state.key, activity: state.activity, counts: result.counts });
       return result;
     });
@@ -362,12 +400,10 @@ async function sync(visibility) {
       if (receipt.slug) draft.publishedSlug = receipt.slug;
     }
     await save();
+    if (!trash) history.replaceState({ note: draft.id }, '', location.pathname);
     listNotes();
     dialog.close();
-    if (!conflict && receipt?.visibility === 'public') {
-      $('view').href = `/${section}/${receipt.slug}/`;
-      page.classList.add('submitted');
-    }
+    if (!conflict && receipt?.visibility === 'public') offerView(receipt.slug);
     if (trash && !conflict && receipt?.visibility === 'trashed') location.assign('/write/?trash');
     else setStatus(conflict ? 'Versions kept' : 'Synced', conflict ? 'refused' : 'done');
     showCount();
@@ -485,8 +521,10 @@ async function showTrash(target) {
 async function start() {
   page.dataset.state = 'loading';
   try {
+    const params = new URLSearchParams(location.search);
+    if (!params.has('trash')) import('./paper-editor.js').catch(() => {});
     state = await read('state') ?? {};
-    const all = await transact('writer', 'readonly', store => store.getAll());
+    const all = await transact('writer', 'readonly', store => store.getAll(IDBKeyRange.bound('note:', 'note:\uffff')));
     activity = await readActivity();
     state.key ||= activity.key;
     watchActivity(async () => {
@@ -494,27 +532,30 @@ async function start() {
       if (draft && editor) showCount();
     });
     for (const note of all.filter(note => note?.id)) cached.set(note.id, note);
-    const params = new URLSearchParams(location.search);
     if (section === 'science' && params.has('trash')) {
       await showTrash(params.get('open'));
       return;
     }
-    let remembered = cached.get(await read('active:' + section));
-    if (remembered?.visibility === 'trashed') remembered = null;
-    if (!remembered) {
-      const previous = JSON.parse(localStorage.getItem(oldDraft) ?? 'null');
-      if (previous?.body || previous?.title) {
-        const original = previous.target ? await publicNote(previous.target).catch(() => ({})) : {};
-        remembered = { ...fresh(), ...original, title: previous.title ?? '', body: previous.body ?? '', pending: previous.pending ?? [] };
-      }
-    }
-    await showDraft(remembered ?? fresh());
-    if (remembered) await save();
+    // Resolve an explicit destination before mounting the editor. An old
+    // active note from another tab must not be shown or saved on the way.
     const draftId = new URLSearchParams(location.hash.slice(1)).get('draft');
-    history.replaceState(null, '', location.pathname);
     if (draftId) await open(draftId, true);
     else if (params.has('open')) await open(params.get('open'));
     else if (params.has('new')) await open(null);
+    else {
+      let remembered = cached.get(history.state?.note ?? await read('active:' + section));
+      if (remembered?.visibility === 'trashed' || remembered?.section !== section) remembered = null;
+      if (!remembered) {
+        const previous = JSON.parse(localStorage.getItem(oldDraft) ?? 'null');
+        if (previous?.body || previous?.title) {
+          const original = previous.target ? await publicNote(previous.target).catch(() => ({})) : {};
+          remembered = { ...fresh(), ...original, title: previous.title ?? '', body: previous.body ?? '', pending: previous.pending ?? [] };
+        }
+      }
+      await showDraft(remembered ?? fresh());
+      if (remembered) await save();
+      history.replaceState({ note: draft.id }, '', location.pathname);
+    }
     page.dataset.state = 'ready';
     editor.focus();
   } catch {
