@@ -36,8 +36,8 @@ const ranges = { month: '1 month', half: '6 months', year: '1 year' };
   <section class="activity rise" style="--i: 0" data-range="month" aria-label="Writing each day">
     <button class="range-toggle" type="button" lang="en" aria-label="Change the span shown"><span>{ranges.month}</span></button>
     <div class="maps">
-      <Heatmap label="Science" tone="science" counts={scienceCounts} linked={sci.entries.map((e) => e.day)} href="/science/" today={today} />
-      <Heatmap label="Fiction" tone="fiction" counts={fictionCounts} linked={fic.entries.map((e) => e.day)} href="/fiction/" today={today} />
+      <Heatmap label="Science" tone="science" counts={scienceCounts} linked={sci.entries.flatMap((e) => e.days)} href="/science/" today={today} />
+      <Heatmap label="Fiction" tone="fiction" counts={fictionCounts} linked={fic.entries.flatMap((e) => e.days)} href="/fiction/" today={today} />
     </div>
   </section>
 

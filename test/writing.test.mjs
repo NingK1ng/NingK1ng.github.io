@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { countWritten, inserted, writingDay, writtenByDay, continuationOf, shortDay } from '../src/lib/writing.js';
+import { countWritten, inserted, writingDay, writtenByDay, entryDates, writingRange, shortDay } from '../src/lib/writing.js';
 
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/counting.json', import.meta.url), 'utf8'));
 const at = (iso) => Date.parse(iso);
@@ -34,10 +34,20 @@ test('a version committed later than its date is filed under that date', () => {
   assert.deepEqual([...days], [['2025-06-27', 2]]);
 });
 
-test('labels', () => {
-  assert.equal(shortDay('2026-11-22'), '11.22');
-  assert.equal(continuationOf('2026-11-22', '2026-12-04'), '续-11.22');
-  assert.equal(continuationOf('2025-11-22', '2026-01-04'), '续-2025.11.22');
+test('one date on the left, a range on the right and all writing days still linked', () => {
+  const { day, days } = entryDates('2026-12-16', ['2026-12-18', '2026-12-17', '2026-12-18', '2026-12-15']);
+  assert.deepEqual(days, ['2026-12-16', '2026-12-17', '2026-12-18']);
+  assert.equal(shortDay(day), '12.18');
+  assert.equal(writingRange(days[0], day), '12.16–12.18');
+});
+
+test('single dates need no range, gaps add no links, cross-year dates are explicit', () => {
+  const once = entryDates('2026-11-22');
+  assert.equal(shortDay(once.day), '11.22');
+  assert.equal(writingRange(once.days[0], once.day), '');
+  const next = entryDates('2025-12-30', ['2026-01-04']);
+  assert.deepEqual(next.days, ['2025-12-30', '2026-01-04']);
+  assert.equal(writingRange(next.days[0], next.day), '2025.12.30–2026.01.04');
 });
 
 test('switching math mode never counts escaped spaces or digits as extra writing', () => {

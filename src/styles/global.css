@@ -137,13 +137,14 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 .year:not(:first-child) { margin-top: 48px; }
 .entries { list-style: none; margin: 0; padding: 0; }
 .entry { scroll-margin-top: 35vh; }
+.entry .day-anchor { display: block; height: 0; scroll-margin-top: inherit; }
 .entry > a, .entry > .sealed { display: flex; align-items: baseline; gap: 14px; padding: 4px 0; line-height: 32px; }
 .entry .d { flex: none; width: 3.1rem; font: 13px/32px var(--sans); letter-spacing: .03em; transition: color .312s ease; }
 .entry .entry-title { min-width: 0; }
 .entry > a:hover .d { color: var(--ink); }
 .tag { flex: none; font: 12px/32px var(--sans); letter-spacing: .04em; color: var(--faint); }
-.entry:target .d { color: var(--seal); }
-.entry:target { animation: mark 2s ease .375s both; }
+.entry:is(:target, :has(> .day-anchor:target)) .d { color: var(--seal); }
+.entry:is(:target, :has(> .day-anchor:target)) { animation: mark 2s ease .375s both; }
 @keyframes mark { 0% { background: transparent; } 20% { background: rgba(176, 65, 46, .06); } 100% { background: transparent; } }
 .empty { color: var(--faint); font: 13px/1.6 var(--sans); }
 

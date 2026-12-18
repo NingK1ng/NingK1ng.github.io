@@ -27,8 +27,18 @@ export const longDate = (day) => long.format(new Date(day + 'T00:00:00Z'));
 export const monthName = (day) => month.format(new Date(day + 'T00:00:00Z'));
 /** 11.22: the year is shown once, as the heading above. */
 export const shortDay = (day) => day.slice(5).replace('-', '.');
-/** 续-11.22, or 续-2025.11.22 when the piece began in another year. */
-export const continuationOf = (first, day) => '续-' + (first.slice(0, 4) === day.slice(0, 4) ? shortDay(first) : first.replaceAll('-', '.'));
+
+/** One list row per piece, still reachable from every day it was worked on. */
+export function entryDates(first, continued = []) {
+  const days = [first, ...new Set(continued.filter(day => day > first))].sort();
+  return { day: days.at(-1), days };
+}
+
+export function writingRange(first, last) {
+  if (first === last) return '';
+  const format = first.slice(0, 4) === last.slice(0, 4) ? shortDay : day => day.replaceAll('-', '.');
+  return format(first) + '–' + format(last);
+}
 
 /** Markdown reduced to the words a person wrote: code, formulas, images and link targets removed. */
 function prose(markdown) {

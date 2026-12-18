@@ -1,9 +1,9 @@
 ---
 import { createHash } from 'node:crypto';
-import { continuationOf, shortDay } from '../lib/writing.js';
+import { shortDay, writingRange } from '../lib/writing.js';
 import DraftIcon from './DraftIcon.astro';
 
-interface Entry { key: string; day: string; first: string; title: string; href?: string; reason?: string; continued?: boolean }
+interface Entry { key: string; day: string; days: string[]; title: string; href?: string; reason?: string }
 const { entries, section } = Astro.props as { entries: Entry[]; section: 'science' | 'fiction' };
 
 // Newest first, under the year; the first entry of each day carries the day as its anchor.
@@ -11,9 +11,13 @@ const sorted = [...entries].sort((a, b) => b.day.localeCompare(a.day) || b.key.l
 const revision = createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
 const years = new Map<string, Entry[]>();
 for (const entry of sorted) years.set(entry.day.slice(0, 4), [...(years.get(entry.day.slice(0, 4)) ?? []), entry]);
-const anchored = new Set<string>();
+// Prefer a row ending on that day, then link older heatmap dates to the same row.
+const targets = new Map<string, Entry>();
+for (const entry of sorted) if (!targets.has(entry.day)) targets.set(entry.day, entry);
+for (const entry of sorted) {
+  for (const day of entry.days) if (!targets.has(day)) targets.set(day, entry);
+}
 let i = 0;
-const anchor = (day: string) => (anchored.has(day) ? undefined : (anchored.add(day), day));
 ---
 {entries.length === 0 && <p class="empty rise" lang="en">Nothing here yet.</p>}
 {[...years].map(([year, list]) => (
@@ -23,12 +27,15 @@ const anchor = (day: string) => (anchored.has(day) ? undefined : (anchored.add(d
       {list.map((entry) => {
         const Row = entry.href ? 'a' : 'span';
         const row = entry.href ? { href: entry.href } : { class: 'sealed', tabindex: 0, 'data-reason': entry.reason };
+        const range = writingRange(entry.days[0], entry.day);
+        const earlier = entry.days.filter(day => day !== entry.day && targets.get(day) === entry);
         return (
-          <li class:list={['entry rise', { untitled: !entry.title }]} data-day={entry.day} id={anchor(entry.day)} style={`--i: ${i++}`}>
+          <li class:list={['entry rise', { untitled: !entry.title }]} data-day={entry.day} id={targets.get(entry.day) === entry ? entry.day : undefined} style={`--i: ${i++}`}>
+            {earlier.map(day => <span class="day-anchor" id={day} aria-hidden="true"></span>)}
             <Row {...row}>
               <span class="d">{shortDay(entry.day)}</span>
               {entry.title && <span class="entry-title"><span class="draw">{entry.title}</span></span>}
-              {entry.continued && <span class="tag">{continuationOf(entry.first, entry.day)}</span>}
+              {range && <span class="tag">{range}</span>}
             </Row>
           </li>
         );
