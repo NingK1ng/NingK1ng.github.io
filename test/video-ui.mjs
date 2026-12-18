@@ -341,7 +341,7 @@ async function checkPublication(origin, examples) {
   const shared = new Map(), privateFiles = new Map(), clips = new Map();
   const blobs = new Map(), trees = new Map();
   const faults = [];
-  let offline = false, pushes = 0, checks = 0, inventory = 0, sequence = 0;
+  let offline = false, missingWorkflow = false, pushes = 0, checks = 0, inventory = 0, sequence = 0;
   async function intercept(route) {
     const request = route.request();
     const url = new URL(request.url());
@@ -360,6 +360,9 @@ async function checkPublication(origin, examples) {
     const data = request.postDataJSON();
     const files = repo === 'bai-relay' ? privateFiles : shared;
     if (!path) return reply({ private: repo === 'bai-relay' });
+    if (repo === 'bai-relay' && path === 'contents/.github/workflows/blog-video.yml') {
+      return missingWorkflow ? reply({}, 404) : reply({ type: 'file', sha: 'b'.repeat(40) });
+    }
     if (path === 'git/trees/main' && repo.startsWith('blog-videos-')) {
       inventory++;
       if (offline) return route.abort();
@@ -439,6 +442,11 @@ async function checkPublication(origin, examples) {
   await sync(page, 'public', 'Could not upload the video');
   assert.equal(pushes, 0);
   offline = false;
+  missingWorkflow = true;
+  await sync(page, 'public', 'Video storage unavailable');
+  assert.equal(pushes, 0);
+  assert.equal(await page.locator('#sync-error[data-busy]').count(), 0);
+  missingWorkflow = false;
   const before = inventory;
   await go(page, '/write/fiction/');
   await page.locator('#title').fill('测试2');
@@ -461,7 +469,15 @@ async function checkPublication(origin, examples) {
 
   await go(page, '/write/');
   await page.locator('#videos video').waitFor();
+  await page.evaluate(() => {
+    const status = document.getElementById('sync-error');
+    window.uploadStages = [];
+    new MutationObserver(() => window.uploadStages.push(status.textContent)).observe(status, { childList: true });
+  });
   await sync(page, 'public');
+  const stages = await page.evaluate(() => window.uploadStages);
+  assert(stages.includes('Uploading… 1/1'));
+  assert(stages.includes('Publishing… 0:00'));
   assert.equal(pushes, 1);
   assert.equal(checks, 2);
   assert(shared.get(article('science')).toString().includes('blog-videos-02'));

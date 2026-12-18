@@ -39,6 +39,18 @@ test('private notes keep only validated, unique references and never dispatch', 
   }
 });
 
+test('a missing relay workflow fails before the first upload or polling delay', async () => {
+  const request = async (url, options) => {
+    assert.equal(options.method, 'GET');
+    if (url.includes('blog-videos-')) return { status: 200, ok: true, json: () => tree() };
+    assert.ok(url.endsWith('/bai-relay/contents/.github/workflows/blog-video.yml?ref=main'));
+    return { status: 404, ok: false };
+  };
+  const publish = createVideoPublisher({ request, loadVideo: async () => ({ bytes, poster }),
+    sleep: () => assert.fail('waiting for a missing workflow') });
+  await assert.rejects(publish(note), { code: 'VIDEO_UNAVAILABLE' });
+});
+
 test('public writer sends only relay blobs, verifies both files without credentials, deduplicates and imports',async()=>{
   const calls=[]; let dispatched=false;
   const request=async (url,o)=>{
@@ -53,6 +65,7 @@ test('public writer sends only relay blobs, verifies both files without credenti
     if (path.includes('blog-videos-01')) return result(full);
     if (path.includes('blog-videos-02')) return result(dispatched?stored:tree());
     assert.ok(path.includes('bai-relay/'));
+    if (path.endsWith('/contents/.github/workflows/blog-video.yml')) return result({type:'file',sha:'b'.repeat(40)});
     const data=JSON.parse(o.body);
     if (path.endsWith('/blobs')) {
       assert.ok([bytes,poster].some(b=>Buffer.from(b).equals(Buffer.from(data.content,'base64'))));
@@ -64,8 +77,14 @@ test('public writer sends only relay blobs, verifies both files without credenti
     assert.equal(data.client_payload.chunks.length,1);
     dispatched=true; return result(null,204);
   };
-  const publish=createVideoPublisher({token:'fixture',request,loadVideo:async()=>({bytes,poster}),sleep:async()=>{}});
+  const progress = [];
+  const publish=createVideoPublisher({token:'fixture',request,loadVideo:async()=>({bytes,poster}),sleep:async()=>{},
+    onVideoProgress: step => progress.push(step)});
   const output=await publish(note);
+  assert.deepEqual(progress, [
+    {phase:'upload',sent:0,total:1}, {phase:'upload',sent:1,total:1},
+    {phase:'publishing'}, {phase:'ready'},
+  ]);
   assert.equal(output[0].project,VIDEO_PROJECTS[1]);
   assert.equal(calls.filter(([m])=>m==='HEAD').length,2);
   const before=calls.length;

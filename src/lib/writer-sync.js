@@ -351,8 +351,8 @@ export async function syncActivity({ token, request, events, existingKey }) {
 }
 
 // Explicit projection. Private drafts and their attachments never become blobs in the public repo.
-export async function syncPublic({ token, request, notes, events, loadVideo, primaryId }) {
-  const publishVideos = createVideoPublisher({ token, request, loadVideo });
+export async function syncPublic({ token, request, notes, events, loadVideo, onVideoProgress, primaryId }) {
+  const publishVideos = createVideoPublisher({ token, request, loadVideo, onVideoProgress });
   checkIdentities(notes);
   const repo = createRepo({ token, ...(request && { fetch: request }) });
   let outcome = {};
@@ -514,7 +514,7 @@ export function activityRecorder() {
   };
 }
 
-export async function synchronizeWriter({ token, request, state, notes, events, apply, persist, loadVideo, primaryId, protectedIds = [] }) {
+export async function synchronizeWriter({ token, request, state, notes, events, apply, persist, loadVideo, onVideoProgress, primaryId, protectedIds = [] }) {
   const protectedNotes = new Set(protectedIds);
   // A web action authorizes only the open article. Keep the full sync for
   // clients that explicitly request it without a primaryId.
@@ -540,7 +540,7 @@ export async function synchronizeWriter({ token, request, state, notes, events, 
   next.voiceTotals = state.voiceTotals;
   await persist(next);
   const publication = await syncPublic({
-    token, request, loadVideo, primaryId, notes: Object.values(result.publishable), events: result.activity,
+    token, request, loadVideo, onVideoProgress, primaryId, notes: Object.values(result.publishable), events: result.activity,
   });
   await persist({ ...next, voiceTotals: publication.voiceTotals });
   return { ...publication, received: received.map(note => note.id), conflicts: result.conflicts, failures: [...failures], notes: result.notes, draftIndex: result.draftIndex };

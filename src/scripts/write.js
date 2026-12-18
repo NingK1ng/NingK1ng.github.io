@@ -353,7 +353,24 @@ async function sync(visibility) {
   for (const button of actions) button.disabled = true;
   date.disabled = true;
   hideView();
-  $('sync-error').textContent = 'Syncing…';
+  const status = $('sync-error');
+  status.toggleAttribute('data-busy', true);
+  status.textContent = 'Syncing…';
+  let timer;
+  function onVideoProgress({ phase, sent, total }) {
+    clearInterval(timer);
+    if (phase === 'publishing') {
+      const start = Date.now();
+      const tick = () => {
+        const seconds = Math.floor((Date.now() - start) / 1000);
+        status.textContent = 'Publishing… ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+      };
+      tick();
+      timer = setInterval(tick, 1000);
+    } else {
+      status.textContent = phase === 'upload' ? 'Uploading… ' + sent + '/' + total : 'Syncing…';
+    }
+  }
   const trashButton = $('trash-note');
   if (trashButton) trashButton.disabled = true;
   if (trash) setStatus('Saving…');
@@ -371,7 +388,7 @@ async function sync(visibility) {
       const token = localStorage.getItem(TOKEN);
       const result = await synchronizeWriter({
         token, state: { ...state, key: state.key || latest.key },
-        primaryId: draft.id, loadVideo: videos.loadVideo,
+        primaryId: draft.id, loadVideo: videos.loadVideo, onVideoProgress,
         notes: [await prepare(draft)], events: mergeActivity(latest.known, latest.local, ledger.events),
         apply: async notes => {
           await transact('writer', 'readwrite', store => {
@@ -413,6 +430,8 @@ async function sync(visibility) {
     if (trash) setStatus(message, 'refused');
     else $('sync-error').textContent = message;
   } finally {
+    clearInterval(timer);
+    status.removeAttribute('data-busy');
     sending = false;
     for (const button of actions) button.disabled = false;
     date.disabled = false;

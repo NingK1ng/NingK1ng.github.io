@@ -204,6 +204,7 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
   dialog button:disabled { color: var(--faint); cursor: progress; }
   dialog :global(svg) { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   #sync-error { margin: 6px 11px; color: var(--seal); font: 12px/1.5 var(--sans); }
+  #sync-error[data-busy] { color: var(--soft); font-variant-numeric: tabular-nums; }
   #sync-error:empty { display: none; }
 
   /* In a spread, wrapping the toolbar only on page one can cause an

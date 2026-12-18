@@ -11,6 +11,9 @@ const origin = 'https://ningk1ng.github.io';
 const error = code => Object.assign(new Error(code), { code });
 const validID = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const videoFetch = (url, opts) => globalThis.fetch(url, {
+  ...opts, signal: AbortSignal.timeout(opts.method === 'POST' ? 120000 : 15000),
+});
 
 export function normalizeVideos(list) {
   if (list == null) return [];
@@ -49,7 +52,7 @@ export function planVideo(trees, video, posterSize = 0) {
 async function inventory({ token, request }) {
   return Promise.all(VIDEO_PROJECTS.map(async project => {
     const repo = createRepo({ token, repo: 'NingK1ng/' + project,
-      fetch: (url, opts) => (request ?? globalThis.fetch)(url, { ...opts, cache: 'no-store' }) });
+      fetch: (url, opts) => (request ?? videoFetch)(url, { ...opts, cache: 'no-store' }) });
     const tree = await repo.call('GET', 'git/trees/main');
     return { project, tree };
   }));
@@ -73,15 +76,22 @@ function encode(bytes) {
 async function dispatch(video, bytes, poster, options) {
   // Only explicitly published files become short-lived objects in the private
   // relay. No commits on writer, main or the phone branches, no filenames.
-  const repo = createRepo({ token: options.token, repo: 'NingK1ng/bai-relay', fetch: options.request ?? globalThis.fetch });
+  const repo = createRepo({ token: options.token, repo: 'NingK1ng/bai-relay', fetch: options.request ?? videoFetch });
+  // GitHub accepts repository_dispatch even if no workflow will receive it.
+  // Check with the existing Contents permission before transferring any bytes.
+  const worker = await repo.call('GET', 'contents/.github/workflows/blog-video.yml?ref=main');
+  if (worker?.type !== 'file' || !/^[a-f0-9]{40}$/.test(worker.sha)) throw error('VIDEO_UNAVAILABLE');
   const blob = async data => {
     const obj = await repo.call('POST', 'git/blobs', { encoding: 'base64', content: encode(data) });
     if (!/^[a-f0-9]{40}$/.test(obj?.sha)) throw error('VIDEO_UPLOAD');
     return obj.sha;
   };
   const chunks = [];
+  const total = Math.ceil(bytes.length / PART);
+  options.onVideoProgress?.({ phase: 'upload', sent: 0, total });
   for (let offset = 0; offset < bytes.length; offset += PART) {
     chunks.push(await blob(bytes.subarray(offset, offset + PART)));
+    options.onVideoProgress?.({ phase: 'upload', sent: chunks.length, total });
   }
   await repo.call('POST', 'dispatches', {
     event_type: 'publish-blog-video',
@@ -97,7 +107,7 @@ async function checkFile(url, request) {
 }
 
 async function publishOne(video, note, options) {
-  const { request = globalThis.fetch, loadVideo, sleep = wait } = options;
+  const { request = videoFetch, loadVideo, sleep = wait, onVideoProgress } = options;
   let trees = await inventory(options);
   let plan = planVideo(trees, video);
   if (!plan) throw error('VIDEO_LIMIT');
@@ -114,8 +124,11 @@ async function publishOne(video, note, options) {
   }
   // Wait for both the repository and its independent Pages deployment.
   // On retry the content hash finds an already-uploaded file without sending it again.
+  onVideoProgress?.({ phase: 'publishing' });
+  const deadline = Date.now() + 180000;
   for (let n = 0; n < 29; n++) {
     if (n) await sleep(Math.min(8000, 2500 + 500*n));
+    if (Date.now() >= deadline) break;
     if (!plan?.found) {
       if (n === 0) continue;
       try { trees = await inventory(options); } catch { continue; }
@@ -124,7 +137,10 @@ async function publishOne(video, note, options) {
     }
     if (!plan.found) continue;
     const { src, poster } = videoSource(plan.asset);
-    if ((await Promise.all([checkFile(src,request),checkFile(poster,request)])).every(Boolean)) return plan.asset;
+    if ((await Promise.all([checkFile(src,request),checkFile(poster,request)])).every(Boolean)) {
+      onVideoProgress?.({ phase: 'ready' });
+      return plan.asset;
+    }
   }
   throw error('VIDEO_PENDING');
 }
