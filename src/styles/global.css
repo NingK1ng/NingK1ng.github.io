@@ -175,7 +175,7 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 .owner .continue { display: inline; }
 
 /* ---- A piece ---- */
-.post { max-width: var(--measure); }
+.post { max-width: var(--measure); margin-inline: auto; }
 .post header { margin-bottom: 44px; }
 .post h1 { margin: 6px 0 0; font-size: 27px; line-height: 1.45; font-weight: normal; }
 .text { white-space: pre-wrap; overflow-wrap: break-word; }
