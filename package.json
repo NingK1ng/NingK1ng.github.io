@@ -2,6 +2,9 @@
   "name": "ningk1ng-blog",
   "private": true,
   "type": "module",
+  "overrides": {
+    "katex": "$katex"
+  },
   "scripts": {
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",

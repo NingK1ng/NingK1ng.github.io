@@ -188,9 +188,10 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 }
 :is(.prose, .paper-area .milkdown .ProseMirror) .writer-box > :first-child { margin-top: 0; }
 :is(.prose, .paper-area .milkdown .ProseMirror) .writer-box > :last-child { margin-bottom: 0; }
-/* Formulas in Times New Roman too; KaTeX keeps its own faces only for large delimiters and symbols. */
-.katex, .katex .mathrm, .katex .textrm, .katex .mathbf { font-family: "Times New Roman", Times, serif; }
-.katex .mathnormal, .katex .mathit { font-family: "Times New Roman", Times, serif; font-style: italic; }
+/* The editor loads KaTeX CSS lazily. Keep its typeface identical to the published article. */
+:is(.prose, .paper-area) .katex,
+:is(.prose, .paper-area) .katex :is(.mathrm, .textrm, .mathbf) { font-family: "Times New Roman", Times, serif; }
+:is(.prose, .paper-area) .katex :is(.mathnormal, .mathit) { font-family: "Times New Roman", Times, serif; font-style: italic; }
 .prose p { margin: 0 0 1.15em; }
 .prose h2, .prose h3 { margin: 2em 0 .6em; font-weight: normal; line-height: 1.5; }
 .prose h2 { font-size: 21px; } .prose h3 { font-size: 18px; }

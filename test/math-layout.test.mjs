@@ -3,6 +3,9 @@ import test from 'node:test';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkMath from 'remark-math';
+import remarkRehype from 'remark-rehype';
+import rehypeKatex from 'rehype-katex';
+import katex from 'katex';
 import { layoutMath, remarkMathLayout } from '../src/lib/math-layout.js';
 
 const processor = unified().use(remarkParse).use(remarkMath).use(remarkMathLayout);
@@ -10,6 +13,26 @@ const processor = unified().use(remarkParse).use(remarkMath).use(remarkMathLayou
 function parse(markdown) {
   return processor.runSync(processor.parse(markdown), markdown);
 }
+
+test('published subscripts and boxes use the same layout classes as the editor', () => {
+  const publish = processor().use(remarkRehype).use(rehypeKatex);
+  const formula = '\\boxed{W_{\\mathrm{rec}}\\mathbf{r}_{t-1}}';
+  for (const displayMode of [false, true]) {
+    const markdown = displayMode ? '$$\n' + formula + '\n$$' : '$' + formula + '$';
+    const tree = publish.runSync(publish.parse(markdown), markdown);
+    const classes = [];
+    function collect(node) {
+      if (node.properties?.className) classes.push(node.properties.className.join(' '));
+      node.children?.forEach(collect);
+    }
+    collect(tree);
+    const preview = katex.renderToString(formula, { displayMode });
+    const layout = Array.from(preview.matchAll(/class="([^"]+)"/g), match => match[1])
+      .filter(name => /reset-size|fbox/.test(name));
+    assert.ok(layout.some(name => name.includes('fbox')) && layout.some(name => name.includes('reset-size')));
+    assert.deepEqual(classes.filter(name => /reset-size|fbox/.test(name)), layout);
+  }
+});
 
 test('double dollars in a paragraph render as a display block', () => {
   const tree = parse('测试1 $x$：$$x^2$$ 测试2');
