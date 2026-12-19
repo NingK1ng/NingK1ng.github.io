@@ -5,27 +5,24 @@ import Base from '../../layouts/Base.astro';
 import PostVideos from '../../components/PostVideos.astro';
 import Comments from '../../components/Comments.astro';
 import { displayTitle, fiction } from '../../lib/entries.js';
-import { shortDay } from '../../lib/writing.js';
+import { articleRevision } from '../../lib/history.js';
+import PostHeader from '../../components/PostHeader.astro';
 
 // A sealed piece has no page: its text never leaves 白.
 export async function getStaticPaths() {
-  const { pieces, continuedBy } = await fiction();
+  const { pieces, datesBy } = await fiction();
   return pieces.filter((piece) => !piece.data.sealed)
-    .map((piece) => ({ params: { slug: piece.id }, props: { piece, continued: continuedBy[piece.id] } }));
+    .map((piece) => ({ params: { slug: piece.id }, props: { piece, dates: datesBy[piece.id] } }));
 }
-const { piece, continued } = Astro.props;
-const { date, title = '', source } = piece.data;
+const { piece, dates } = Astro.props;
+const { title = '', source } = piece.data;
 const Content = source === 'web' ? (await render(piece)).Content : null;
 // Written in 白 as plain text: line breaks and blank lines are kept exactly as typed.
 const text = (piece.body ?? '').replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
 ---
-<Base title={displayTitle(date, title)} section="fiction">
-  <article class="post">
-    <header class="rise" style="--i: 0">
-      <a class="continue" href={`/write/fiction/?open=${piece.id}`} lang="en">Continue</a>
-      <span class="caption" lang="en">{date.slice(0, 4)}{continued.length > 0 && ` · 续 ${continued.map(shortDay).join(', ')}`}</span>
-      <h1><span class="d">{shortDay(date)}</span> <span class="t">{title}</span></h1>
-    </header>
+<Base title={displayTitle(dates.day, title)} section="fiction">
+  <article class="post" data-revision={articleRevision(piece.filePath)}>
+    <PostHeader dates={dates} title={title} edit={`/write/fiction/?open=${piece.id}`} />
     {Content
       ? <div class="prose rise" style="--i: 1"><Content /></div>
       : <div class="text rise" style="--i: 1">{text}</div>}

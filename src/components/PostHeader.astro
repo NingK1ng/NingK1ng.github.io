@@ -1,0 +1,40 @@
+---
+import { shortDay, writingRange } from '../lib/writing.js';
+const { dates: { day, days }, title, edit } = Astro.props;
+const range = writingRange(days[0], days[days.length - 1]);
+---
+<header class="rise" style="--i: 0">
+  <a class="continue" href={edit} lang="en">Edit</a>
+  <span class="caption" lang="en">{day.slice(0, 4)}{range && ` · ${range}`}</span>
+  <h1><time class="d" datetime={day}>{shortDay(day)}</time> <span class="t">{title}</span></h1>
+</header>
+
+<script>
+  import { publicationKey, waitForArticle } from '../lib/published-page.js';
+
+  const article = document.querySelector<HTMLElement>('article.post')!;
+  let watching = '';
+  async function checkUpdate() {
+    let saved;
+    try {
+      if (!localStorage.getItem('write:token')) return;
+      saved = JSON.parse(localStorage.getItem(publicationKey) || 'null');
+    } catch { return; }
+    if (saved?.path !== location.pathname || Date.now() - saved.time > 600_000 ||
+        saved.revision === article.dataset.revision || saved.revision === watching) return;
+    watching = saved.revision;
+    const current = () => watching === saved.revision && !document.hidden;
+    const url = await waitForArticle(location.pathname, saved.revision, current);
+    if (url && current()) location.replace(url + location.hash);
+    if (watching === saved.revision) watching = '';
+  }
+  window.addEventListener('pageshow', checkUpdate);
+  window.addEventListener('storage', event => { if (event.key === publicationKey) checkUpdate(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) watching = '';
+    else checkUpdate();
+  });
+  if (/^\?v=[a-f0-9]{12}-\d+$/.test(location.search)) {
+    history.replaceState(history.state, '', location.pathname + location.hash);
+  }
+</script>

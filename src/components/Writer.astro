@@ -5,20 +5,15 @@ import '../styles/video.css';
 import Base from '../layouts/Base.astro';
 import TrashIcon from './TrashIcon.astro';
 import DraftIcon from './DraftIcon.astro';
-import { dayOf } from '../lib/writing.js';
-import { displayTitle } from '../lib/entries.js';
-import { getCollection } from 'astro:content';
+import { displayTitle, fiction, science } from '../lib/entries.js';
 
 interface Props {
   section: 'science' | 'fiction';
 }
 const { section } = Astro.props;
 const label = section === 'fiction' ? 'Fiction' : 'Science';
-const posts = section === 'fiction'
-  ? await getCollection('fiction', ({ data }) => !data.sealed)
-  : await getCollection('science');
-const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
-  .map((post) => ({ id: post.id, label: displayTitle(dayOf(post.id), post.data.title ?? '') }));
+const { entries } = section === 'fiction' ? await fiction() : await science();
+const notes = entries.filter(entry => entry.href).sort((a, b) => b.day.localeCompare(a.day) || b.key.localeCompare(a.key));
 ---
 <Base title="Write" section={section} noindex wide>
   <div class="write" data-state="loading" data-section={section}>
@@ -66,7 +61,7 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
             </button>
           ))}
           <details id="open"><summary aria-label="Continue an earlier note" title="Continue an earlier note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4.5v4h4"/><path d="M12 7.5V12l3 2"/></svg></summary><div id="notes">
-            {notes.map((note) => <button type="button" data-target={note.id}>{note.label}</button>)}
+            {notes.map((note) => <button type="button" data-target={note.key} data-published={note.day}>{displayTitle(note.day, note.title)}</button>)}
           </div></details>
           <button type="button" id="highlight" class="icon" aria-label="Highlight" title="Highlight" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -106,7 +101,7 @@ const notes = posts.sort((a, b) => b.id.localeCompare(a.id))
         <input id="writing-date" type="date" aria-label="Writing date" required />
         <button type="button" data-visibility="public">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v4h16v-4M12 15V3m-6 6 6-6 6 6"/></svg>
-          直接发布
+          <span id="publish-label">直接发布</span>
         </button>
         <button type="button" data-visibility="draft">
           <DraftIcon />

@@ -11,7 +11,7 @@ const sorted = [...entries].sort((a, b) => b.day.localeCompare(a.day) || b.key.l
 const revision = createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
 const years = new Map<string, Entry[]>();
 for (const entry of sorted) years.set(entry.day.slice(0, 4), [...(years.get(entry.day.slice(0, 4)) ?? []), entry]);
-// Prefer a row ending on that day, then link older heatmap dates to the same row.
+// Prefer the publication date, then link the original writing days to the same row.
 const targets = new Map<string, Entry>();
 for (const entry of sorted) if (!targets.has(entry.day)) targets.set(entry.day, entry);
 for (const entry of sorted) {
@@ -27,7 +27,7 @@ let i = 0;
       {list.map((entry) => {
         const Row = entry.href ? 'a' : 'span';
         const row = entry.href ? { href: entry.href } : { class: 'sealed', tabindex: 0, 'data-reason': entry.reason };
-        const range = writingRange(entry.days[0], entry.day);
+        const range = writingRange(entry.days[0], entry.days[entry.days.length - 1]);
         const earlier = entry.days.filter(day => day !== entry.day && targets.get(day) === entry);
         return (
           <li class:list={['entry rise', { untitled: !entry.title }]} data-day={entry.day} id={targets.get(entry.day) === entry ? entry.day : undefined} style={`--i: ${i++}`}>

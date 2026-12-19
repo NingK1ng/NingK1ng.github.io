@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { toBase64 } from '../src/lib/github.js';
+import { splitFrontMatter, toBase64 } from '../src/lib/github.js';
 import { openDraftIndex, readDraftIndex, sealDraftIndex } from '../src/lib/writer-sync.js';
 import { countVoiceByDay, reconcileVoice } from '../src/lib/voice-count.js';
 import { PRIVATE_REPO, liveCounts, previousDictation, readWriterDrafts, readWriterNote, readWriterTrash, syncActivity, syncPrivate, syncPublic, synchronizeWriter } from '../src/lib/writer-sync.js';
@@ -174,6 +174,24 @@ test('only the chosen note is sent, edited, withdrawn and republished at its ori
   assert.equal(restored.outcome[note.id].slug, original.outcome[note.id].slug);
   assert(publicFiles.get(paths.article).includes(revised.body));
   assert.equal((await readWriterDrafts({ token, request }, 'science')).length, 1);
+});
+
+test('a later correction changes the revision, not the dates, URL or check-in day', async () => {
+  const { request, publicFiles } = repositories();
+  const publish = (n,events={}) => syncPublic({token:'fixture',request,notes:[n],events});
+  const continued = ['2026-12-12', '2026-12-13'];
+  const original = await publish({...note,continued});
+  const later = '2026-12-16';
+  const updated = await publish({...note,day:later,continued:[later],body:'测试2'}, {
+    edit:{section:'science',day:later,count:2},
+  });
+  const {fields,body} = splitFrontMatter(publicFiles.get(paths.article));
+  assert.equal(fields.date,day);
+  assert.deepEqual(fields.continued,continued);
+  assert.equal(body.trim(),'测试2');
+  assert.equal(updated.outcome[note.id].slug,original.outcome[note.id].slug);
+  assert.notEqual(updated.outcome[note.id].revision,original.outcome[note.id].revision);
+  assert.equal(updated.counts.science[later],2);
 });
 
 test('external prose edits retain surviving Han and exclude newly copied text', () => {

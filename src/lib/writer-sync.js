@@ -422,7 +422,8 @@ export async function syncPublic({ token, request, notes, events, loadVideo, onV
         outcome[note.id] = { conflict: true };
         continue;
       }
-      const priorVideos = current ? splitFrontMatter(current).fields.videos ?? [] : [];
+      const prior = current ? splitFrontMatter(current).fields : null;
+      const priorVideos = prior?.videos ?? [];
       const nextVideos = note.visibility === 'public' ? note.videos ?? [] : [];
       // A failed upload on a different device may have synced only its draft.
       // Publishing a different note must not send or withdraw its attachments.
@@ -439,13 +440,17 @@ export async function syncPublic({ token, request, notes, events, loadVideo, onV
         if (!old?.removed) map[note.id] = { slug: target, section: note.section, removed: true };
       } else {
         const sealed = note.visibility === 'sealed';
-        const fields = { id: note.id, date: note.day, title: note.title, continued: note.continued, writer: 1 };
+        const editing = prior && !prior.sealed && !sealed;
+        const fields = {
+          id: note.id, date: editing ? prior.date ?? target.slice(0, 10) : note.day, title: note.title,
+          continued: editing ? prior.continued ?? [] : note.continued, writer: 1,
+        };
         if (sealed) fields.sealed = note.reason;
         else if (note.section === 'fiction') fields.source = 'web';
         if (!sealed) {
           // Only publish after checking private revisions, visibility and the public article hash.
           if (note.videos?.length) fields.videos = await publishVideos(note, priorVideos);
-          fields.continued = [...new Set([...fields.continued, ...Object.keys(countVoiceByDay(note.voice)).filter(day => day > note.day)])].sort();
+          if (!editing) fields.continued = [...new Set([...fields.continued, ...Object.keys(countVoiceByDay(note.voice)).filter(day => day > note.day)])].sort();
         }
         const text = withFrontMatter(fields, sealed ? '' : note.body.replace(/\s+$/, '') + '\n');
         const assets = sealed ? [] : Object.keys(note.assets);
@@ -474,7 +479,8 @@ export async function syncPublic({ token, request, notes, events, loadVideo, onV
       if (Object.keys(days).length) voiceNotes[note.id] = { section: note.section, days };
       else delete voiceNotes[note.id];
       folders[note.section].push(target);
-      outcome[note.id] = { slug: target, visibility: note.visibility };
+      outcome[note.id] = { slug: target, visibility: note.visibility,
+        ...(note.visibility === 'public' && { revision: map[note.id].hash }) };
     }
     for (const row of Object.values(map)) for (const id of row?.videoIds ?? []) withdrawn.delete(id);
     const next = JSON.stringify(map);

@@ -5,6 +5,7 @@ import { redeem } from '../lib/device.js';
 import { activityRecorder, liveCounts, importPublic, mergeActivity, noteHash, readWriterNote, readWriterTrash, synchronizeWriter } from '../lib/writer-sync.js';
 import { acknowledged, counted, readActivity, watchActivity, withWriterLock } from './checkins.js';
 import { cachedDraftIndex, rememberDrafts } from './draft-index.js';
+import { rememberPublication, waitForArticle } from '../lib/published-page.js';
 import { createVideoEditor, isVideoFile } from '../lib/video-editor.js';
 import { MAX_VIDEO_BYTES, resolveVideo } from '../lib/video-storage.js';
 import { bindWriterVoice, localVoiceCommand } from '../lib/writer-voice.js';
@@ -58,29 +59,26 @@ function setStatus(text = '', kind = '') {
   status.dataset.kind = kind;
 }
 
-// A successful repository commit can precede the new Pages route by a
-// minute. Do not offer a link to a page that still returns 404.
 let publication = 0;
 function hideView() {
   publication++;
-  page.classList.remove('submitted');
+  page.classList.remove('submitted', 'sending');
+  $('view').removeAttribute('href');
 }
 
-async function offerView(slug) {
+async function offerView({ slug, revision }) {
   const version = ++publication;
   const path = `/${section}/${slug}/`;
-  $('view').href = path;
-  for (const delay of [0, 3000, 7000, 10000, 15000, 15000, 20000, 25000, 30000]) {
-    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-    if (version !== publication) return;
-    try {
-      const response = await fetch(path, { method: 'HEAD', cache: 'no-store' });
-      if (response.ok && version === publication) {
-        page.classList.add('submitted');
-        return;
-      }
-    } catch { /* Retry while the author remains on this version. */ }
-  }
+  rememberPublication(path, revision);
+  page.classList.add('sending');
+  setStatus('Publishing…');
+  const url = await waitForArticle(path, revision, () => version === publication);
+  if (version !== publication) return;
+  page.classList.remove('sending');
+  if (!url) return setStatus('Saved · Publication pending');
+  $('view').href = url;
+  page.classList.add('submitted');
+  setStatus('Synced', 'done');
 }
 
 const videoMessages = {
@@ -133,10 +131,21 @@ function releaseVideos(transaction, removed) {
   };
 }
 
+function editingPublished() {
+  return draft.visibility === 'public' && Boolean(draft.publishedSlug || draft.slug);
+}
+
+function publishedDay() {
+  const slug = draft.publishedSlug || draft.slug;
+  const entry = Array.from($('notes').querySelectorAll('[data-published]')).find(el => el.dataset.target === slug);
+  return entry?.dataset.published ?? draft.publishedDay ?? draft.continued?.at(-1) ?? draft.day;
+}
+
 function showCount() {
   const today = writingDay(Date.now());
-  $('day').textContent = shortDay(draft.day);
-  $('continuing').textContent = draft.continued?.includes(today) ? ` · 续 ${shortDay(today)}` : '';
+  const editing = editingPublished();
+  $('day').textContent = shortDay(editing ? publishedDay() : draft.day);
+  $('continuing').textContent = !editing && draft.continued?.includes(today) ? ` · 续 ${shortDay(today)}` : '';
   const total = countWritten(editor.value).toLocaleString();
   const written = (liveCounts(activity.prior, activity.known, activity.local, ledger.events)[section][today] ?? 0)
     + (state.voiceTotals?.[section]?.[today] ?? 0);
@@ -184,7 +193,7 @@ function changed() {
 function typed(day, count) {
   if (!draft) return;
   ledger.add(section, day, count);
-  if (day > draft.day && !draft.continued.includes(day)) draft.continued.push(day);
+  if (!editingPublished() && day > draft.day && !draft.continued.includes(day)) draft.continued.push(day);
   changed().then(counted);
 }
 
@@ -381,7 +390,8 @@ async function sync(visibility) {
     // The private sync may succeed before the public upload fails. In that
     // case only a new explicit confirmation on this draft should retry it.
     if (visibility === 'public' && draft.videos?.length) draft.pendingVideoEdit = true;
-    Object.assign(draft, { visibility, reason: '', day: trash ? draft.day : date.value });
+    const editing = editingPublished();
+    Object.assign(draft, { visibility, reason: '', day: trash || editing ? draft.day : date.value });
     await save();
     const result = await withWriterLock(async () => {
       const latest = await readActivity();
@@ -415,13 +425,14 @@ async function sync(visibility) {
     if (!conflict) {
       delete draft.pendingVideoEdit;
       if (receipt.slug) draft.publishedSlug = receipt.slug;
+      if (receipt.visibility === 'public' && !editing) draft.publishedDay ??= writingDay(Date.now());
     }
     await save();
     if (!trash) history.replaceState({ note: draft.id }, '', location.pathname);
     listNotes();
     dialog.close();
-    if (!conflict && receipt?.visibility === 'public') offerView(receipt.slug);
-    if (trash && !conflict && receipt?.visibility === 'trashed') location.assign('/write/?trash');
+    if (!conflict && receipt?.visibility === 'public') offerView(receipt);
+    else if (trash && !conflict && receipt?.visibility === 'trashed') location.assign('/write/?trash');
     else setStatus(conflict ? 'Versions kept' : 'Synced', conflict ? 'refused' : 'done');
     showCount();
   } catch (error) {
@@ -445,6 +456,8 @@ async function showSync() {
   try { await videos.flush(); } catch { return; }
   if (sending || opening || dialog.open) return;
   date.value = draft.day;
+  date.hidden = editingPublished();
+  $('publish-label').textContent = date.hidden ? '保存修改' : '直接发布';
   const empty = !title.value.trim() && !editor.value.trim() && !draft.videos?.length;
   for (const button of actions) button.disabled = empty && !state.bases?.[draft.id];
   $('sync-error').textContent = '';

@@ -419,16 +419,17 @@ async function checkPublication(origin, examples) {
     await page.goto(origin + path);
     await page.locator('.ProseMirror').waitFor();
   }
-  async function sync(page, visibility, expected = 'Synced') {
+  async function sync(page, visibility, expected = visibility === 'public' ? 'Publishing…' : 'Synced') {
     await page.locator('#submit').click();
-    assert.deepEqual((await page.locator('#publication button').allTextContents()).map(text => text.trim()), ['直接发布', '存为草稿']);
+    const editing = await page.locator('#writing-date').isHidden();
+    assert.deepEqual((await page.locator('#publication button').allTextContents()).map(text => text.trim()), [editing ? '保存修改' : '直接发布', '存为草稿']);
     const action = page.locator('[data-visibility=' + visibility + ']');
     await action.click();
     await page.locator('[data-visibility=' + visibility + ']:enabled').waitFor({ state: 'attached' });
     const message = await page.evaluate(() => document.querySelector('#publication').open
       ? document.querySelector('#sync-error').textContent : document.querySelector('#status').textContent);
     assert.equal(message, expected);
-    if (expected !== 'Synced') await page.keyboard.press('Escape');
+    if (expected !== 'Synced' && expected !== 'Publishing…') await page.keyboard.press('Escape');
   }
 
   const page = await writer();
@@ -560,29 +561,46 @@ async function checkPublication(origin, examples) {
     const ratio = await fresh.locator('.paper-image').evaluate(el => el.getBoundingClientRect().width / el.parentElement.clientWidth);
     assert(Math.abs(ratio - 0.5) < 0.005);
     let checksForPage = 0;
-    await fresh.route(origin + column + '*/', route => {
-      if (route.request().method() !== 'HEAD') return route.fallback();
-      return route.fulfill({ status: ++checksForPage === 1 ? 404 : 200 });
-    });
+    const mockDeployment = async (tab, previous) => {
+      let polls = 0;
+      await tab.route(origin + column + '*/?v=*', route => {
+        const url = new URL(route.request().url());
+        const latest = shared.get('content' + url.pathname + 'index.md');
+        const live = ++polls === 1 ? previous : latest;
+        checksForPage++;
+        if (!live) return route.fulfill({status:404});
+        const revision = createHash('sha256').update(live).digest('hex');
+        return route.fulfill({contentType:'text/html',body:'<article class="post" data-revision="' + revision + '"></article>'});
+      });
+    };
+    await mockDeployment(fresh);
     await sync(fresh, 'public');
     await cachedLink.waitFor({ state: 'detached' });
     await sameBrowser.close();
     assert.equal(await fresh.locator('#view').isVisible(), false);
     await fresh.locator('#view').waitFor({ timeout: 6500 });
     assert.equal(checksForPage, 2);
-    const url = await fresh.locator('#view').getAttribute('href');
+    const url = new URL(await fresh.locator('#view').getAttribute('href'), origin).pathname;
     assert(url.startsWith(column));
     const path = 'content' + url + 'index.md';
     assert(shared.get(path).toString().includes('第二台设备续写'));
     assert(shared.get(path).toString().includes('width=50%'));
     assert([...shared.keys()].some(key => key.startsWith('content' + url + 'img-') && key.endsWith('.png')));
     const editing = await writer();
+    await mockDeployment(editing, shared.get(path));
     await go(editing, editor + '?open=' + url.split('/')[2]);
     await editing.waitForFunction(text => document.querySelector('#title')?.value === text &&
       !document.querySelector('.paper-area').inert, title);
     await editing.locator('.ProseMirror').fill('公开后修改');
+    await editing.locator('#submit').click();
+    assert.equal(await editing.locator('#publish-label').textContent(), '保存修改');
+    assert.equal(await editing.locator('#writing-date').isVisible(), false);
+    await editing.keyboard.press('Escape');
     await sync(editing, 'public');
-    assert.equal(await editing.locator('#view').getAttribute('href'), url);
+    assert.equal(await editing.locator('#view').isVisible(), false);
+    await editing.locator('#view').waitFor({timeout:6500});
+    assert.equal(checksForPage, 4);
+    assert.equal(new URL(await editing.locator('#view').getAttribute('href'), origin).pathname, url);
     assert(shared.get(path).toString().includes('公开后修改'));
     await sync(editing, 'draft');
     assert(!shared.has(path));
