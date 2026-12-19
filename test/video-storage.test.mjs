@@ -102,3 +102,14 @@ test('corrupt file, missing local content and failed Pages deployment leave the 
   await assert.rejects(createVideoPublisher({request,loadVideo:async()=>({bytes:changed,poster})})(note),{code:'VIDEO_MISSING'});
   await assert.rejects(createVideoPublisher({sleep:async()=>{},request:async(url,o)=>o.method==='HEAD'?{ok:false,status:404}:{ok:true,status:200,json:()=>stored}})(note),{code:'VIDEO_PENDING'});
 });
+
+test('an HTML fallback and a truncated MP4 are not proof that the media is live', async () => {
+  for (const headers of [
+    { 'content-type': 'text/html' },
+    { 'content-type': 'video/mp4', 'content-length': String(video.size - 1) },
+  ]) {
+    const request = async (url, o) => o.method !== 'HEAD' ? {ok:true,status:200,json:()=>stored}
+      : new Response(null, { headers: url.includes('.mp4?') ? headers : { 'content-type':'image/jpeg' } });
+    await assert.rejects(createVideoPublisher({ sleep:async()=>{}, request })(note), {code:'VIDEO_PENDING'});
+  }
+});

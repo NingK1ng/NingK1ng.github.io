@@ -1,7 +1,47 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { publicationDates } from '../src/lib/history.js';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { publicationDates, versions } from '../src/lib/history.js';
 import { waitForArticle } from '../src/lib/published-page.js';
+
+test('real Git history skips a sealed entry, later edits and removal when dating a restored article', () => {
+  const cwd = process.cwd();
+  const dir = mkdtempSync(join(tmpdir(), 'blog-history-'));
+  const file = 'index.md';
+  try {
+    process.chdir(dir);
+    const git = (args, when) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+      '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], {
+      env: { ...process.env, ...(when && { GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when }) },
+    });
+    git(['init', '-q']);
+    function commit(when, contents) {
+      if (contents == null) unlinkSync(file);
+      else writeFileSync(file, contents);
+      git(['add', '-A']);
+      git(['commit', '-qm', 'fixture'], when);
+    }
+    const first = '2026-12-16';
+    const header = '---\ndate: "2026-12-16"\ncontinued: ["2026-12-18"]\n';
+    commit('2026-12-16T10:00:00+08:00', header+'sealed: "private"\n---\n');
+    commit('2026-12-19T00:55:00+08:00', header+'---\nfirst');
+    commit('2026-12-19T08:39:00+08:00', header+'---\ncorrected');
+    commit('2026-12-20T09:00:00+08:00', null);
+    commit('2026-12-21T09:00:00+08:00', header+'---\nrestored');
+    writeFileSync(file, header+'---\nworking copy');
+    const history = versions(file);
+    assert.equal(history.at(-1).text, 'working copy');
+    assert.deepEqual(publicationDates(history, first, ['2026-12-21']), {
+      day: '2026-12-18', days: [first, '2026-12-18'],
+    });
+  } finally {
+    process.chdir(cwd);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('the original publication and writing range survive corrections and a second deployment', () => {
   const first = '2026-12-16';

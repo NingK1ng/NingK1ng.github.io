@@ -201,6 +201,67 @@ test('external prose edits retain surviving Han and exclude newly copied text', 
   assert.deepEqual(countVoiceByDay({ text: '𠮷A12', ranges: [[0, 5, day]] }), { [day]: 1 });
 });
 
+test('a failed first publication remains recoverable as a private draft in a second browser', async () => {
+  const { request: original, publicFiles } = repositories();
+  const token = 'fixture';
+  let state = {}, fail = true;
+  const request = (url, opts) => {
+    if (fail && !url.includes(PRIVATE_REPO) && opts.method === 'POST') throw Error('offline');
+    return original(url, opts);
+  };
+  const save = () => synchronizeWriter({token,request,notes:[note],state,primaryId:note.id,
+    apply:async()=>[],persist:async value=>{state=value;}});
+  await assert.rejects(save(), /offline/);
+  assert.equal(publicFiles.size,0);
+  assert.deepEqual((await readDraftIndex({token, request})).map(row=>row.id),[note.id]);
+  assert.equal((await readWriterNote({token,request},note.id)).body,note.body);
+  fail = false;
+  assert.deepEqual((await save()).draftIndex,[]);
+  assert.deepEqual(await readDraftIndex({token,request}),[]);
+  await save();
+  assert.equal([...publicFiles.keys()].filter(key=>key.endsWith('/index.md')).length,1);
+});
+
+test('the trash list never downloads unrelated published or draft attachments', async () => {
+  const {request} = repositories();
+  const token = 'fixture';
+  const trash = {...note,id:'discarded',visibility:'trashed'};
+  await syncPrivate({token,request,notes:[note,trash]});
+  const result = await readWriterTrash({token,request:(url,opts)=>{
+    assert(!url.includes('/drafts/fixture.json'));
+    return request(url,opts);
+  }});
+  assert.deepEqual(result.map(item=>item.id),['discarded']);
+});
+
+test('a missing local image copy cannot delete a still-referenced published asset', async () => {
+  const { request, publicFiles } = repositories();
+  const image = 'img-abcd.png';
+  const key = 'content/science/' + day + '/' + image;
+  const upload = n => syncPublic({token:'fixture',request,notes:[n],events:{}});
+  const original = {...note,body:'![](./'+image+')',assets:{[image]:toBase64('image')}};
+  await upload(original);
+  await upload({...original,body:original.body+' 测试2',assets:{}});
+  assert.equal(publicFiles.get(key),'image');
+  await upload({...original,body:'测试2',assets:{}});
+  assert.equal(publicFiles.has(key),false);
+});
+
+test('an older device must not publish a note another device made private during the save', async () => {
+  const { request, publicFiles } = repositories();
+  const token = 'fixture';
+  let first = true;
+  await assert.rejects(synchronizeWriter({ token,request,state:{},notes:[note],primaryId:note.id,events:{},
+    apply: async () => [], persist: async state => {
+      if (!first) return;
+      first = false;
+      await syncPrivate({token,request,existingKey:state.key,notes:[{...note,visibility:'draft',base:state.bases[note.id]}]});
+    },
+  }), {code:'WRITER_CHANGED'});
+  assert(!publicFiles.has(paths.article));
+  assert.equal((await readWriterNote({token,request},note.id)).visibility,'draft');
+});
+
 test('publishing replaces speech totals and moving to trash keeps the body private', async () => {
   const { request, privateFiles, publicFiles } = repositories();
   const token = 'fixture';
@@ -309,6 +370,7 @@ test('video sharing, cross-device pending edits and last-reference withdrawal pr
   const retirements=[];
   const video={id:'a'.repeat(64),size:100};
   const request=async(url,options)=>{
+    if(url.includes('contents/.github/workflows/blog-video.yml')) return {status:200,ok:true,json:()=>({type:'file',sha:'b'.repeat(40)})};
     if(url.endsWith('/dispatches')) {
       retirements.push(JSON.parse(options.body).client_payload.retire);
       return {status:204,ok:true};
@@ -330,6 +392,43 @@ test('video sharing, cross-device pending edits and last-reference withdrawal pr
   await upload([{...b,videos:[]}],b.id);
   assert.deepEqual(retirements,[[video.id]]);
   assert.ok(![...publicFiles.values()].join('').includes(video.id));
+});
+
+test('a failed retirement survives the public change, rechecks references and retries without republishing', async () => {
+  const { request: mock, publicFiles } = repositories();
+  let state = {}, available = false;
+  const video = { id: 'd'.repeat(64), size: 144 };
+  const retired = [];
+  const request = async (url, options) => {
+    if (url.includes('contents/.github/workflows/blog-video.yml')) return available
+      ? { status: 200, ok: true, json: () => ({ type: 'file', sha: 'b'.repeat(40) }) }
+      : { status: 404, ok: false };
+    if (url.endsWith('/dispatches')) {
+      retired.push(...JSON.parse(options.body).client_payload.retire);
+      return { status: 204, ok: true };
+    }
+    if (options.method === 'HEAD') return { status: 200, ok: true };
+    if (url.includes('blog-videos-')) return { status: 200, ok: true, json: () => ({ tree: [
+      { path: video.id+'.mp4', type: 'blob', size: 144 }, { path: video.id+'.jpg', type: 'blob', size: 9 }] }) };
+    return mock(url, options);
+  };
+  const send = videos => synchronizeWriter({ token: 'fixture', request, state, notes: [{ ...note, videos }],
+    primaryId: note.id, apply: async () => [], persist: async next => { state = next; } });
+  await send([video]);
+  await send([]);
+  assert(!publicFiles.get(paths.article).includes(video.id));
+  assert.deepEqual(retired, []);
+  assert.deepEqual(state.pendingRetire, [video.id]);
+  available = true;
+  await send([video]);
+  assert.deepEqual(retired, []);
+  available = false;
+  await send([]);
+  available = true;
+  await send([]);
+  await send([]);
+  assert.deepEqual(retired, [video.id]);
+  assert.deepEqual(state.pendingRetire, []);
 });
 
 test('syncing another draft does not overwrite a locally protected video edit',async()=>{

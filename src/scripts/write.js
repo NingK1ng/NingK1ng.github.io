@@ -1,4 +1,4 @@
-import { read, transact, write } from '../lib/writer-db.js';
+import { read, transact } from '../lib/writer-db.js';
 import { createRepo, REPO, toBase64 } from '../lib/github.js';
 import { countWritten, shortDay, writingDay } from '../lib/writing.js';
 import { redeem } from '../lib/device.js';
@@ -25,6 +25,7 @@ const status = $('status');
 const blobs = new Map();
 const ledger = activityRecorder();
 const cached = new Map();
+const tab = crypto.randomUUID();
 let state = {};
 let activity = {};
 let draft;
@@ -78,7 +79,12 @@ async function offerView({ slug, revision }) {
   if (!url) return setStatus('Saved · Publication pending');
   $('view').href = url;
   page.classList.add('submitted');
-  setStatus('Synced', 'done');
+  showSaved();
+}
+
+function showSaved() {
+  if (state.pendingRetire?.length) setStatus('Saved · Video removal pending', 'refused');
+  else setStatus('Synced', 'done');
 }
 
 const videoMessages = {
@@ -165,6 +171,8 @@ function save(attachment, removed = []) {
   draft.body = editor.value;
   draft.voice = editor.voice;
   const snapshot = structuredClone(draft);
+  snapshot.localBase = state.bases?.[draft.id] ?? '';
+  snapshot.savedBy = tab;
   const stores = attachment || removed.length ? ['writer', 'images'] : 'writer';
   // IndexedDB orders writes to the same store. Queue them immediately:
   // waiting for the previous completion event loses keystrokes on navigation.
@@ -181,6 +189,33 @@ function save(attachment, removed = []) {
     if (!removed.length) store.transaction.commit?.();
   }).then(() => { cached.set(snapshot.id, snapshot); });
   return saving;
+}
+
+// A tab only knows the revisions it opened. Merge the acknowledged keys
+// atomically and keep a resumed draft paired with the base it was edited on.
+async function persistState(next) {
+  const ids = Object.keys(next.bases).filter(id => id === draft.id || next.bases[id] !== state.bases?.[id]);
+  await transact('writer', 'readwrite', store => {
+    const get = store.get('state');
+    get.onsuccess = () => {
+      const current = get.result ?? {};
+      const bases = { ...current.bases };
+      const metadata = { ...current.metadata };
+      for (const id of ids) {
+        bases[id] = next.bases[id];
+        if (next.metadata[id]) metadata[id] = next.metadata[id];
+      }
+      store.put({ ...current, ...next, bases, metadata, activity: mergeActivity(current.activity, next.activity) }, 'state');
+    };
+    const key = 'note:' + draft.id;
+    const stored = store.get(key);
+    stored.onsuccess = () => {
+      if (stored.result?.savedBy === tab && next.bases[draft.id] !== stored.result.localBase) {
+        store.put({ ...stored.result, localBase: next.bases[draft.id] }, key);
+      }
+    };
+  });
+  state = next;
 }
 
 function changed() {
@@ -246,7 +281,6 @@ async function loadNote(id, local, published) {
   const { privateRevision, ...note } = remote;
   if (local && privateRevision === base) return local;
   state.bases = { ...state.bases, [id]: privateRevision };
-  await write('state', state);
   return { ...note, publishedSlug: published?.slug ?? local?.publishedSlug };
 }
 
@@ -395,9 +429,10 @@ async function sync(visibility) {
     await save();
     const result = await withWriterLock(async () => {
       const latest = await readActivity();
+      const current = await read('state');
       const token = localStorage.getItem(TOKEN);
       const result = await synchronizeWriter({
-        token, state: { ...state, key: state.key || latest.key },
+        token, state: { ...state, key: latest.key || state.key, pendingRetire: current?.pendingRetire, voiceTotals: current?.voiceTotals },
         primaryId: draft.id, loadVideo: videos.loadVideo, onVideoProgress,
         notes: [await prepare(draft)], events: mergeActivity(latest.known, latest.local, ledger.events),
         apply: async notes => {
@@ -407,7 +442,7 @@ async function sync(visibility) {
           for (const note of notes) cached.set(note.id, { ...note, pending: [] });
           return [];
         },
-        persist: async next => { await write('state', next); state = next; },
+        persist: persistState,
       });
       await rememberDrafts(token, result.draftIndex);
       await acknowledged({ key: state.key, activity: state.activity, counts: result.counts });
@@ -432,12 +467,14 @@ async function sync(visibility) {
     listNotes();
     dialog.close();
     if (!conflict && receipt?.visibility === 'public') offerView(receipt);
-    else if (trash && !conflict && receipt?.visibility === 'trashed') location.assign('/write/?trash');
-    else setStatus(conflict ? 'Versions kept' : 'Synced', conflict ? 'refused' : 'done');
+    else if (conflict) setStatus('Versions kept', 'refused');
+    else if (trash && receipt?.visibility === 'trashed' && !state.pendingRetire?.length) location.assign('/write/?trash');
+    else showSaved();
     showCount();
   } catch (error) {
     const messages = { 401: 'The device needs to be unlocked again', 403: 'Writing permission unavailable', 404: 'Writing storage unavailable' };
-    const message = videoMessages[error.code] ?? messages[error.status] ?? 'Could not sync';
+    const message = error.code === 'WRITER_CHANGED' ? 'Changed on another device' :
+      videoMessages[error.code] ?? messages[error.status] ?? 'Could not sync';
     if (trash) setStatus(message, 'refused');
     else $('sync-error').textContent = message;
   } finally {
@@ -527,7 +564,6 @@ async function showTrash(target) {
       if (!note) { status.textContent = 'Draft unavailable'; return; }
       const { privateRevision, ...draftNote } = note;
       state.bases = { ...state.bases, [note.id]: privateRevision };
-      await write('state', state);
       await showDraft(draftNote);
       page.dataset.state = 'ready';
       return;
@@ -563,7 +599,10 @@ async function start() {
       activity = await readActivity();
       if (draft && editor) showCount();
     });
-    for (const note of all.filter(note => note?.id)) cached.set(note.id, note);
+    for (const note of all.filter(note => note?.id)) {
+      cached.set(note.id, note);
+      if (typeof note.localBase === 'string') (state.bases ??= {})[note.id] = note.localBase;
+    }
     if (section === 'science' && params.has('trash')) {
       await showTrash(params.get('open'));
       return;

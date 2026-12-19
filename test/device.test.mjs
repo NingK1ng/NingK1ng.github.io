@@ -14,7 +14,7 @@ test('a file sealed by 白 on the Mac opens with its code, typed loosely', async
 
 test('redeeming finds the right file, skips others and removes it with the recovered token', async () => {
   const content = (file) => Buffer.from(JSON.stringify(file)).toString('base64');
-  const files = { 'a.json': { content: content({ ...vector.file, data: vector.file.data.replace('W', 'X') }), sha: 'sa' }, 'b.json': { content: content(vector.file), sha: 'sb' } };
+  const files = { 'broken.json': {content:'eA=='}, 'a.json': { content: content({ ...vector.file, data: vector.file.data.replace('W', 'X') }), sha: 'sa' }, 'b.json': { content: content(vector.file), sha: 'sb' } };
   const deleted = [];
   const fetch = async (url, options = {}) => {
     if (options.method === 'DELETE') { deleted.push({ url, auth: options.headers.Authorization, body: JSON.parse(options.body) }); return { ok: true }; }
@@ -29,4 +29,13 @@ test('redeeming finds the right file, skips others and removes it with the recov
   assert.equal(deleted[0].auth, 'Bearer test-token-1');
   assert.deepEqual(deleted[0].body, { message: 'Device code used', sha: 'sb', branch: 'devices' });
   await assert.rejects(() => redeem(vector.code, { repo: 'x/y', fetch, now: 1796700000000 }), /code/);
+});
+
+test('a second redemption cannot claim a device code already consumed elsewhere', async () => {
+  const fetch = async (url, options) => {
+    if (options.method === 'DELETE') return {ok:false,status:409};
+    return {ok:true,json:async()=>url.includes('/devices?') ? [{name:'a.json'}] :
+      {content:Buffer.from(JSON.stringify(vector.file)).toString('base64'),sha:'a'}};
+  };
+  await assert.rejects(redeem(vector.code, {repo:'fixture',fetch,now:1796500000000}));
 });

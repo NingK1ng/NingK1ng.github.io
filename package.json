@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
+    "postbuild": "node scripts/check-publication.mjs",
     "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview",
     "fiction-activity": "node scripts/fiction-activity.mjs",
     "test": "node --test test/*.test.mjs"
@@ -21,5 +22,8 @@
     "katex": "^0.19.1",
     "rehype-katex": "^7.0.1",
     "remark-math": "^6.0.0"
+  },
+  "devDependencies": {
+    "parse5": "8.1.1"
   }
 }

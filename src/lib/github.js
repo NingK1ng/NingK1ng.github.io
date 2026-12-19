@@ -24,10 +24,11 @@ export function base64Bytes(text) {
 }
 
 export function createRepo({ token, repo = REPO, branch = 'main', api = 'https://api.github.com', fetch: request = globalThis.fetch.bind(globalThis) }) {
-  async function call(method, path, body) {
+  async function attempt(method, path, body) {
     const response = await request(`${api}/repos/${repo}${path ? '/' + path : ''}`, {
       method,
-      ...(method === 'GET' && { cache: 'no-cache' }),
+      signal: AbortSignal.timeout(method === 'POST' && path === 'git/blobs' ? 120000 : 25000),
+      ...(method === 'GET' && { cache: 'no-store' }),
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github+json',
@@ -39,6 +40,16 @@ export function createRepo({ token, repo = REPO, branch = 'main', api = 'https:/
     if (method === 'GET' && response.status === 404) return null;
     if (!response.ok) throw new GitHubError(response.status, `${method} ${path} ${response.status}`);
     return response.status === 204 ? null : response.json();
+  }
+
+  async function call(method, path, body) {
+    try {
+      return await attempt(method, path, body);
+    } catch (error) {
+      if (method !== 'GET' || !(error instanceof TypeError || [502, 503, 504].includes(error.status))) throw error;
+      await new Promise(resolve => setTimeout(resolve, 350));
+      return attempt(method, path, body);
+    }
   }
 
   async function head() {
@@ -67,7 +78,7 @@ export function createRepo({ token, repo = REPO, branch = 'main', api = 'https:/
    * One commit on top of the branch. `prepare(head)` returns the changes, each { path, content } or { path, remove: true };
    * if someone else moved the branch meanwhile, it is called again on the new head.
    */
-  async function commit(message, prepare, attempts = 4) {
+  async function commit(message, prepare, attempts = 4, beforeAdvance) {
     for (let attempt = 1; ; attempt++) {
       const base = await head();
       const changes = await prepare(base);
@@ -80,14 +91,19 @@ export function createRepo({ token, repo = REPO, branch = 'main', api = 'https:/
       }
       const tree = await call('POST', 'git/trees', { base_tree: base.tree, tree: entries });
       const made = await call('POST', 'git/commits', { message, tree: tree.sha, parents: [base.commit] });
+      await beforeAdvance?.();
       try {
         await call('PATCH', `git/refs/heads/${branch}`, { sha: made.sha });
         return made.sha;
       } catch (error) {
-        if ([409, 422].includes(error.status) && attempt < attempts) {
-          const current = await head();
+        const conflict = [409, 422].includes(error.status);
+        if (conflict || !error.status || error.status >= 500) {
+          // A lost PATCH response may mean the ref already advanced. Verify
+          // before reporting failure, without blindly resending a write.
+          const current = await head().catch(() => null);
+          if (!current) throw error;
           if (current.commit === made.sha) return made.sha;
-          if (current.commit !== base.commit) continue;
+          if (conflict && attempt < attempts && current.commit !== base.commit) continue;
         }
         throw error;
       }

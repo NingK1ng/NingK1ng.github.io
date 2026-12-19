@@ -352,7 +352,10 @@ async function checkPublication(origin, examples) {
       assert(url.pathname.startsWith('/blog-videos-02/'));
       assert(clips.has(url.pathname.split('/').pop()));
       checks++;
-      return reply({});
+      const clip = clips.get(url.pathname.split('/').pop());
+      return route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*',
+        'Content-Type': url.pathname.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg',
+        'Content-Length': String(clip.length) } });
     }
     if (url.hostname !== 'api.github.com') return route.abort();
     const [, , , repo, ...parts] = url.pathname.split('/');
@@ -652,6 +655,32 @@ async function checkPublication(origin, examples) {
   }, { day, expected: baseline + 8 });
   assert(![...shared.values()].some(bytes => bytes.toString().includes('不应该增加的字')));
   await tally.close();
+  // Both tabs read the same empty database before either writes. Saving the
+  // second draft must not discard the first tab's last acknowledged revision.
+  const tabs = await browser.newContext();
+  const firstTab = await writer(tabs);
+  const nextTab = await writer(tabs);
+  await go(firstTab, '/write/?new');
+  await go(nextTab, '/write/fiction/?new');
+  await firstTab.locator('#title').fill('甲稿');
+  await nextTab.locator('#title').fill('乙稿');
+  await sync(firstTab, 'draft');
+  await sync(nextTab, 'draft');
+  const bases = await nextTab.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('write');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const request = open.result.transaction('writer').objectStore('writer').get('state');
+      request.onsuccess = () => resolve(Object.keys(request.result.bases));
+      request.onerror = () => reject(request.error);
+    };
+  }));
+  assert.equal(bases.length, 2);
+  await firstTab.reload();
+  await firstTab.locator('.ProseMirror').fill('改完的甲稿');
+  await sync(firstTab, 'draft');
+  await tabs.close();
+  console.log('Separate tabs preserve both revision histories OK');
   assert.deepEqual(faults, []);
   console.log('Private, public, offline retry, multi-client, capacity and deduplication OK');
 }

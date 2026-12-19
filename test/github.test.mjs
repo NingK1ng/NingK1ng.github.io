@@ -50,6 +50,45 @@ test('one commit carries every file', async () => {
   assert.equal(gh.state.calls.filter((c) => c.startsWith('PATCH')).length, 1);
 });
 
+test('a lost response after the ref advances is acknowledged without a second write', async () => {
+  const gh = fakeGitHub();
+  const repo = createRepo({ token: 'fixture', fetch: async (url, options) => {
+    const response = await gh.fetch(url, options);
+    if (options.method === 'PATCH') throw new TypeError('connection lost');
+    return response;
+  }});
+  const commit = await repo.commit('Test', async () => [{path:'test.md', content:'测试1'}]);
+  assert.equal(commit, gh.state.ref);
+  assert.equal(gh.state.calls.filter(call => call.startsWith('PATCH')).length, 1);
+});
+
+test('permission withdrawn while uploading assets stops the final ref update', async () => {
+  const gh = fakeGitHub();
+  const repo = createRepo({ token: 'fixture', fetch: gh.fetch });
+  const recheck = async () => {
+    assert.ok(gh.state.calls.includes('POST git/trees'));
+    throw Object.assign(new Error('withdrawn'), { code: 'WRITER_CHANGED' });
+  };
+  await assert.rejects(repo.commit('Test', async () => [{path:'test.md', content:'测试'}], 4, recheck),
+    { code: 'WRITER_CHANGED' });
+  assert.deepEqual(gh.files(), {});
+  assert.equal(gh.state.calls.some(call => call.startsWith('PATCH')), false);
+});
+
+test('reads recover from a short outage, never retry a denied request, and have deadlines', async () => {
+  let count = 0;
+  const repo = createRepo({token:'fixture', fetch:async (_, opts) => {
+    count++;
+    assert.ok(opts.signal instanceof AbortSignal);
+    if (count === 1) return {ok:false, status:503};
+    if (count === 2) return {ok:true, status:200, json:async()=>({ok:true})};
+    return {ok:false, status:403};
+  }});
+  assert.deepEqual(await repo.call('GET',''), {ok:true});
+  await assert.rejects(repo.call('GET',''), {status:403});
+  assert.equal(count, 3);
+});
+
 test('when someone commits first, the changes are prepared again on the new head', async () => {
   const gh = fakeGitHub();
   const repo = createRepo({ token: 't', fetch: gh.fetch });

@@ -26,22 +26,27 @@ export async function openDeviceFile(code, file) {
 export async function redeem(code, { repo, api = 'https://api.github.com', fetch: request = globalThis.fetch.bind(globalThis), now = Date.now() }) {
   if (normalizeCode(code).length !== 12) throw new Error('code');
   const base = `${api}/repos/${repo}/contents`;
-  const listing = await request(`${base}/devices?ref=${BRANCH}`, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+  const get = url => request(url, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store', signal: AbortSignal.timeout(15000) });
+  const listing = await get(`${base}/devices?ref=${BRANCH}`);
   const items = listing.ok ? await listing.json() : [];
   for (const item of Array.isArray(items) ? items : []) {
     if (!item.name?.endsWith('.json')) continue;
-    const reply = await request(`${base}/devices/${item.name}?ref=${BRANCH}`, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+    const path = base + '/devices/' + encodeURIComponent(item.name);
+    const reply = await get(path + '?ref=' + BRANCH);
     if (!reply.ok) continue;
     const meta = await reply.json();
-    const file = JSON.parse(new TextDecoder().decode(bytes(meta.content.replace(/\s/g, ''))));
-    if (file.expires && file.expires < now) continue;
     let secret;
-    try { secret = await openDeviceFile(code, file); } catch { continue; }
-    await request(`${base}/devices/${item.name}`, {
-      method: 'DELETE',
+    try {
+      const file = JSON.parse(new TextDecoder().decode(bytes(meta.content.replace(/\s/g, ''))));
+      if (!Number.isFinite(file.expires) || file.expires <= now) continue;
+      secret = await openDeviceFile(code, file);
+    } catch { continue; }
+    const claimed = await request(path, {
+      method: 'DELETE', signal: AbortSignal.timeout(15000),
       headers: { Authorization: `Bearer ${secret.token}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: 'Device code used', sha: meta.sha, branch: BRANCH }),
-    }).catch(() => {});
+    });
+    if (!claimed.ok) throw new Error('code');
     return secret.token;
   }
   throw new Error('code');

@@ -73,7 +73,7 @@ function encode(bytes) {
   return parts.join('');
 }
 
-async function dispatch(video, bytes, poster, options) {
+async function videoRelay(options) {
   // Only explicitly published files become short-lived objects in the private
   // relay. No commits on writer, main or the phone branches, no filenames.
   const repo = createRepo({ token: options.token, repo: 'NingK1ng/bai-relay', fetch: options.request ?? videoFetch });
@@ -81,6 +81,11 @@ async function dispatch(video, bytes, poster, options) {
   // Check with the existing Contents permission before transferring any bytes.
   const worker = await repo.call('GET', 'contents/.github/workflows/blog-video.yml?ref=main');
   if (worker?.type !== 'file' || !/^[a-f0-9]{40}$/.test(worker.sha)) throw error('VIDEO_UNAVAILABLE');
+  return repo;
+}
+
+async function dispatch(video, bytes, poster, options) {
+  const repo = await videoRelay(options);
   const blob = async data => {
     const obj = await repo.call('POST', 'git/blobs', { encoding: 'base64', content: encode(data) });
     if (!/^[a-f0-9]{40}$/.test(obj?.sha)) throw error('VIDEO_UPLOAD');
@@ -93,16 +98,22 @@ async function dispatch(video, bytes, poster, options) {
     chunks.push(await blob(bytes.subarray(offset, offset + PART)));
     options.onVideoProgress?.({ phase: 'upload', sent: chunks.length, total });
   }
+  const cover = await blob(poster);
+  await options.verifyCurrent?.();
   await repo.call('POST', 'dispatches', {
     event_type: 'publish-blog-video',
-    client_payload: { id: video.id, size: video.size, chunks, poster: await blob(poster) },
+    client_payload: { id: video.id, size: video.size, chunks, poster: cover },
   });
 }
 
-async function checkFile(url, request) {
+async function checkFile(url, request, mime, size) {
   try {
     const result = await request(url + '?ready=' + Date.now(), { method: 'HEAD', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' });
-    return result.ok && result.status === 200;
+    if (!result.ok || result.status !== 200) return false;
+    const type = result.headers?.get('content-type')?.split(';')[0].toLowerCase();
+    const length = result.headers?.get('content-length');
+    if (type && type !== mime && type !== 'application/octet-stream') return false;
+    return length == null || (size ? Number(length) === size : Number(length) > 0);
   } catch { return false; }
 }
 
@@ -137,7 +148,7 @@ async function publishOne(video, note, options) {
     }
     if (!plan.found) continue;
     const { src, poster } = videoSource(plan.asset);
-    if ((await Promise.all([checkFile(src,request),checkFile(poster,request)])).every(Boolean)) {
+    if ((await Promise.all([checkFile(src,request,'video/mp4',video.size),checkFile(poster,request,'image/jpeg')])).every(Boolean)) {
       onVideoProgress?.({ phase: 'ready' });
       return plan.asset;
     }
@@ -161,7 +172,7 @@ export function createVideoPublisher(options, storage = githubPagesStorage) {
       const existing = Array.isArray(previous) && previous.find(v => v?.id === video.id && v.size === video.size && storage.source(v));
       if (existing) { result.push(existing); continue; }
       if (!pending.has(video.id)) pending.set(video.id, storage.publish(video, note, options).catch(e => {
-        if (e?.code?.startsWith?.('VIDEO_')) throw e;
+        if (e?.code?.startsWith?.('VIDEO_') || e?.code === 'WRITER_CHANGED') throw e;
         throw error('VIDEO_UPLOAD');
       }));
       result.push(await pending.get(video.id));
@@ -174,8 +185,9 @@ export function createVideoPublisher(options, storage = githubPagesStorage) {
 export async function retireVideos(ids, { token, request }) {
   // Only previously public IDs go to this endpoint. The worker rechecks the
   // latest published content and all references before removing a public file.
-  const relay = createRepo({ token, repo: 'NingK1ng/bai-relay', fetch: request ?? globalThis.fetch });
   const valid = [...new Set(ids.filter(validID))];
+  if (!valid.length) return;
+  const relay = await videoRelay({ token, request });
   for (let i = 0; i < valid.length; i += 100) {
     await relay.call('POST', 'dispatches', { event_type: 'publish-blog-video',
       client_payload: { retire: valid.slice(i, i + 100) } });

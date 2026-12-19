@@ -149,11 +149,15 @@ async function readWriterIndex({ token, request, existingKey }) {
   return { repo, commit, key, revisions, summaries };
 }
 
-async function readWriterNotes(options, id) {
+async function readWriterNotes(options, id, trashOnly = false) {
   const index = await readWriterIndex(options);
   if (!index) return [];
-  const { repo, commit, key, revisions } = index;
-  const entries = id ? Object.entries(revisions).filter(([key]) => key === id) : Object.entries(revisions);
+  const { repo, commit, key, revisions, summaries } = index;
+  const entries = Object.entries(revisions).filter(([key, revision]) => {
+    if (id) return key === id;
+    const item = summaries[key];
+    return !trashOnly || item?.revision !== revision || (item.section === 'science' && item.visibility === 'trashed');
+  });
   return Promise.all(entries.map(async ([id, revision]) => ({
     ...await readEncryptedNote(repo, commit, key, id, revision),
     privateRevision: revision,
@@ -162,15 +166,23 @@ async function readWriterNotes(options, id) {
 
 // Stored inside the encrypted index. A column page only needs the date and
 // title of drafts, never the body, assets or text of private reasons.
-function summary(note, revision) {
+function summary(note, revision, pending = false) {
   const { section, visibility, day, title } = note;
-  return { revision, section, visibility, ...(visibility === 'draft' && { day, title }) };
+  return { revision, section, visibility, ...(pending && { pending: true }),
+    ...((visibility === 'draft' || pending) && { day, title }) };
 }
 
 function draftRow(id, revision, item) {
-  if (item?.visibility === 'draft' && sections.includes(item.section) && validDay(item.day) && typeof item.title === 'string') {
-    return { id, revision, section: item.section, day: item.day, title: item.title };
+  const pending = item?.visibility === 'public' && item.pending;
+  if ((item?.visibility === 'draft' || pending) && sections.includes(item.section) && validDay(item.day) && typeof item.title === 'string') {
+    return { id, revision, section: item.section, day: item.day, title: item.title, ...(pending && {pending:true}) };
   }
+}
+
+// A first upload can stop after the encrypted save. Resolve pending entries
+// against the public receipt, without ever sending a draft ID to the site.
+function visibleDrafts(rows, publications) {
+  return rows?.filter(row => !row.pending || !publications[row.id]?.hash);
 }
 
 const newestFirst = (a, b) => b.day.localeCompare(a.day) || b.id.localeCompare(a.id);
@@ -192,7 +204,11 @@ export async function readDraftIndex(options) {
       if (row) drafts.push(row);
     }));
   }
-  return drafts.sort(newestFirst);
+  drafts.sort(newestFirst);
+  if (!drafts.some(row => row.pending)) return drafts;
+  const site = createRepo({ token: options.token, ...(options.request && {fetch: options.request}) });
+  const published = await site.read(publicationPath, 'main');
+  return visibleDrafts(drafts, JSON.parse(published ?? '{}'));
 }
 
 export async function readWriterDrafts(options, section) {
@@ -209,7 +225,7 @@ export async function openDraftIndex(token, text) {
 }
 
 export async function readWriterTrash(options) {
-  return (await readWriterNotes(options)).filter(note => note.section === 'science' && note.visibility === 'trashed');
+  return (await readWriterNotes(options, null, true)).filter(note => note.section === 'science' && note.visibility === 'trashed');
 }
 
 export async function readWriterNote(options, id) {
@@ -229,7 +245,7 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
   }));
   await initializeBranch(repo);
   let result;
-  await repo.commit('Sync writing', async ({ commit }) => {
+  const savedCommit = await repo.commit('Sync writing', async ({ commit }) => {
     const wrapped = await repo.read(keyPath, commit);
     const encryptedIndex = await repo.read(indexPath, commit);
     let secret;
@@ -287,7 +303,11 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
       if (collided) conflicts[note.id] = copy.id;
       else publishable[note.id] = note;
     }
-    for (const [id, note] of Object.entries(written)) summaries[id] = summary(note, revisions[id]);
+    for (const [id, note] of Object.entries(written)) {
+      const pending = id === primaryId && note.visibility === 'public' && !note.slug &&
+        !notes.find(input => input.id === id)?.publishedSlug;
+      summaries[id] = summary(note, revisions[id], pending);
+    }
     const text = JSON.stringify({ revisions, events: activity, summaries });
     if (text !== oldText) changes.push({ path: indexPath, content: await encrypt(key, indexPath, text) });
     if (needsWrap) changes.push({ path: keyPath, content: await encrypt(wrap, keyPath, secret) });
@@ -307,7 +327,7 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
     }
     return changes;
   });
-  return result;
+  return { ...result, savedCommit };
 }
 
 // A delayed request on a different device must not lower an existing day.
@@ -351,14 +371,15 @@ export async function syncActivity({ token, request, events, existingKey }) {
 }
 
 // Explicit projection. Private drafts and their attachments never become blobs in the public repo.
-export async function syncPublic({ token, request, notes, events, loadVideo, onVideoProgress, primaryId }) {
-  const publishVideos = createVideoPublisher({ token, request, loadVideo, onVideoProgress });
+export async function syncPublic({ token, request, notes, events, loadVideo, onVideoProgress, primaryId, verifyCurrent, draftIndex, pendingRetire = [] }) {
+  const publishVideos = createVideoPublisher({ token, request, loadVideo, onVideoProgress, verifyCurrent });
   checkIdentities(notes);
   const repo = createRepo({ token, ...(request && { fetch: request }) });
   let outcome = {};
   let voiceTotals;
   let counts;
   let withdrawn;
+  let drafts;
   const receipt = await repo.commit('Sync writing', async ({ commit }) => {
     const previous = await repo.read(publicationPath, commit);
     const map = previous ? JSON.parse(previous) : {};
@@ -368,7 +389,7 @@ export async function syncPublic({ token, request, notes, events, loadVideo, onV
     counts = writingTotals(JSON.parse(oldCounts ?? '{}'), events);
     const changes = [];
     outcome = {};
-    withdrawn = new Set();
+    withdrawn = new Set(pendingRetire);
     const folders = {};
     const assigned = new Set();
     // A withdrawn article still owns its permalink if it is restored later.
@@ -457,6 +478,14 @@ export async function syncPublic({ token, request, notes, events, loadVideo, onV
         const hash = await digest(text);
         const assetHashes = {};
         for (const asset of assets) assetHashes[asset] = await digest(note.assets[asset]);
+        // A browser opening the public Markdown may have no local copy of its
+        // attachments. Removing a local blob is not a request to remove a link.
+        if (!sealed) for (const asset of old?.assets ?? []) {
+          if (attachmentPattern.test(asset) && !assets.includes(asset) && note.body.includes(asset)) {
+            assets.push(asset);
+            if (old.assetHashes?.[asset]) assetHashes[asset] = old.assetHashes[asset];
+          }
+        }
         if (current !== text) changes.push({ path, content: text });
         for (const asset of old?.assets ?? []) {
           if (attachmentPattern.test(asset) && !assets.includes(asset)) changes.push({ path: `${folder}/${asset}`, remove: true });
@@ -483,6 +512,7 @@ export async function syncPublic({ token, request, notes, events, loadVideo, onV
         ...(note.visibility === 'public' && { revision: map[note.id].hash }) };
     }
     for (const row of Object.values(map)) for (const id of row?.videoIds ?? []) withdrawn.delete(id);
+    drafts = visibleDrafts(draftIndex, map);
     const next = JSON.stringify(map);
     if (next !== (previous?.trim() ?? '{}')) changes.push({ path: publicationPath, content: next + '\n' });
     const nextCounts = JSON.stringify(counts);
@@ -497,10 +527,17 @@ export async function syncPublic({ token, request, notes, events, loadVideo, onV
     if ((oldVoice || Object.keys(voiceNotes).length) && nextVoice !== oldVoice?.trim()) {
       changes.push({ path: voicePath, content: nextVoice + '\n' });
     }
+    if (changes.length && notes.length) await verifyCurrent?.();
     return changes;
-  });
-  if (withdrawn?.size) await retireVideos([...withdrawn], { token, request });
-  return { receipt, outcome, voiceTotals, counts };
+  }, 4, notes.length ? verifyCurrent : undefined);
+  // The article has already been committed. A failed dispatch must not lose
+  // the last record of which public files were removed from its Markdown.
+  const saved = { receipt, outcome, voiceTotals, counts, draftIndex: drafts };
+  if (withdrawn?.size) {
+    try { await retireVideos([...withdrawn], { token, request }); }
+    catch { return { ...saved, pendingRetire: [...withdrawn] }; }
+  }
+  return { ...saved, pendingRetire: [] };
 }
 
 export function writerMetadata(note) {
@@ -544,12 +581,27 @@ export async function synchronizeWriter({ token, request, state, notes, events, 
     next.metadata[id] = writerMetadata(note);
   }
   next.voiceTotals = state.voiceTotals;
+  next.pendingRetire = state.pendingRetire ?? [];
   await persist(next);
+  // A slow upload can outlive a second device's edit or withdrawal. A
+  // changed branch head alone could also just be a background check-in.
+  const relay = createRepo({ token, repo: PRIVATE_REPO, branch, ...(request && { fetch: request }) });
+  async function verifyCurrent() {
+    const head = await relay.call('GET', 'git/ref/heads/' + branch);
+    if (head?.object?.sha === result.savedCommit) return;
+    const index = await readWriterIndex({ token, request, existingKey: result.key });
+    for (const id of Object.keys(result.publishable)) {
+      if (index?.revisions?.[id] !== result.revisions[id]) {
+        throw Object.assign(new Error('Writing changed on another device'), { code: 'WRITER_CHANGED' });
+      }
+    }
+  }
   const publication = await syncPublic({
-    token, request, loadVideo, onVideoProgress, primaryId, notes: Object.values(result.publishable), events: result.activity,
+    token, request, loadVideo, onVideoProgress, primaryId, verifyCurrent, pendingRetire: next.pendingRetire,
+    notes: Object.values(result.publishable), events: result.activity, draftIndex: result.draftIndex,
   });
-  await persist({ ...next, voiceTotals: publication.voiceTotals });
-  return { ...publication, received: received.map(note => note.id), conflicts: result.conflicts, failures: [...failures], notes: result.notes, draftIndex: result.draftIndex };
+  await persist({ ...next, voiceTotals: publication.voiceTotals, pendingRetire: publication.pendingRetire });
+  return { ...publication, received: received.map(note => note.id), conflicts: result.conflicts, failures: [...failures], notes: result.notes };
 }
 
 export async function importPublic(id, section, slug, text) {
