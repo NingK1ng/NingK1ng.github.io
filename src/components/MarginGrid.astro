@@ -1,20 +1,5 @@
----
-const cell = 10;
----
 {['left', 'right'].map(side => (
-  <svg class="margin-grid" data-margin={side} aria-hidden="true" focusable="false">
-    <defs>
-      <pattern id={`mesh-${side}`} width={cell} height={cell} patternUnits="userSpaceOnUse">
-        <path d={`M0 ${cell}V0H${cell}`} fill="none" stroke="#dadada" stroke-width=".94" />
-      </pattern>
-      <linearGradient id={`mist-${side}`} x1="0" y1="0" x2="0" y2="1">
-        <stop stop-color="white" />
-        <stop offset=".5" stop-color="white" stop-opacity="0" />
-      </linearGradient>
-    </defs>
-    <rect width="100%" height="100%" fill={`url(#mesh-${side})`} />
-    <rect width="100%" height="100%" fill={`url(#mist-${side})`} />
-  </svg>
+  <svg class="margin-grid" data-margin={side} aria-hidden="true" focusable="false"></svg>
 ))}
 
 <style>
@@ -22,9 +7,10 @@ const cell = 10;
     position: fixed; top: 0; height: 100%; z-index: -1;
     width: max(0px, (100% - var(--page-width)) / 2);
     overflow: hidden; pointer-events: none; user-select: none;
+    mask-image: linear-gradient(to right, black 65%, transparent);
   }
   [data-margin="left"] { left: 0; }
-  [data-margin="right"] { right: 0; }
+  [data-margin="right"] { right: 0; transform: scaleX(-1); }
   @media print, (forced-colors: active) {
     .margin-grid { display: none; }
   }
@@ -32,7 +18,7 @@ const cell = 10;
 
 <script>
   const grids = Array.from(document.querySelectorAll<SVGSVGElement>('svg.margin-grid'));
-  const step = Number(grids[0]?.querySelector('pattern')?.getAttribute('width'));
+  const step = 10;
   const motion = matchMedia('(any-pointer: fine) and (prefers-reduced-motion: no-preference)');
   const live = new Map<string, SVGRectElement>();
   let bounds: DOMRect[] = [];
@@ -54,7 +40,8 @@ const cell = 10;
     }
 
     const grid = grids[side];
-    const column = Math.floor((x - bounds[side].left) / step);
+    const fromEdge = grid.dataset.margin === 'right' ? bounds[side].right - x : x - bounds[side].left;
+    const column = Math.floor(fromEdge / step);
     const row = Math.floor((y - bounds[side].top) / step);
     const key = `${side}:${column}:${row}`;
     if (key === previous) return;
@@ -78,11 +65,13 @@ const cell = 10;
     live.set(key, pixel);
 
     const duration = 200 + Math.random() * 100;
-    pixel.animate({ transform: ['scale(1)', 'scale(0)'] }, {
-      delay: duration - 100, duration: 500, easing: 'cubic-bezier(.3,.41,.04,1.01)',
-    });
+    const ink = .72;
     const fade = pixel.animate(
-      [{ opacity: 1 }, { opacity: .64, offset: .45 }, { opacity: 0 }],
+      [
+        { opacity: ink, transform: 'scale(1)' },
+        { opacity: ink * .64, transform: 'scale(1)', offset: .45 },
+        { opacity: 0, transform: 'scale(.46)' },
+      ],
       { duration, fill: 'forwards' },
     );
     fade.onfinish = () => {
@@ -99,7 +88,7 @@ const cell = 10;
     if (bounds.some(b => b.width > 0)) window.addEventListener('pointermove', move, { passive: true });
   }
 
-  if (grids.length && step > 0) {
+  if (grids.length) {
     const observer = new ResizeObserver(sync);
     for (const grid of grids) observer.observe(grid);
     motion.addEventListener('change', sync);
