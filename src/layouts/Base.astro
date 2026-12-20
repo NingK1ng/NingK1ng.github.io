@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css';
+import MarginGrid from '../components/MarginGrid.astro';
 
 interface Props {
   title?: string;
@@ -27,6 +28,7 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
     </script>
   </head>
   <body class:list={{ wide }}>
+    {!wide && <MarginGrid />}
     <header class="site">
       <div class="brand">
         <a href="/" class="name" aria-describedby="motto">Ning</a>

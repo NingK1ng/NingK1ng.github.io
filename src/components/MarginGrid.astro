@@ -1,0 +1,110 @@
+---
+const cell = 10;
+---
+{['left', 'right'].map(side => (
+  <svg class="margin-grid" data-margin={side} aria-hidden="true" focusable="false">
+    <defs>
+      <pattern id={`mesh-${side}`} width={cell} height={cell} patternUnits="userSpaceOnUse">
+        <path d={`M0 ${cell}V0H${cell}`} fill="none" stroke="#dadada" stroke-width=".94" />
+      </pattern>
+      <linearGradient id={`mist-${side}`} x1="0" y1="0" x2="0" y2="1">
+        <stop stop-color="white" />
+        <stop offset=".5" stop-color="white" stop-opacity="0" />
+      </linearGradient>
+    </defs>
+    <rect width="100%" height="100%" fill={`url(#mesh-${side})`} />
+    <rect width="100%" height="100%" fill={`url(#mist-${side})`} />
+  </svg>
+))}
+
+<style>
+  .margin-grid {
+    position: fixed; top: 0; height: 100%; z-index: -1;
+    width: max(0px, (100% - var(--page-width)) / 2);
+    overflow: hidden; pointer-events: none; user-select: none;
+  }
+  [data-margin="left"] { left: 0; }
+  [data-margin="right"] { right: 0; }
+  @media print, (forced-colors: active) {
+    .margin-grid { display: none; }
+  }
+</style>
+
+<script>
+  const grids = Array.from(document.querySelectorAll<SVGSVGElement>('svg.margin-grid'));
+  const step = Number(grids[0]?.querySelector('pattern')?.getAttribute('width'));
+  const motion = matchMedia('(any-pointer: fine) and (prefers-reduced-motion: no-preference)');
+  const live = new Map<string, SVGRectElement>();
+  let bounds: DOMRect[] = [];
+  let previous = '';
+
+  function reset() {
+    previous = '';
+    for (const pixel of live.values()) pixel.remove();
+    live.clear();
+  }
+
+  function move(event: PointerEvent) {
+    if (event.pointerType === 'touch' || event.buttons) return;
+    const { clientX: x, clientY: y } = event;
+    const side = bounds.findIndex(b => x >= b.left && x < b.right && y >= b.top && y < b.bottom);
+    if (side < 0 || (event.target instanceof Element && event.target.closest('a, button, dialog'))) {
+      previous = '';
+      return;
+    }
+
+    const grid = grids[side];
+    const column = Math.floor((x - bounds[side].left) / step);
+    const row = Math.floor((y - bounds[side].top) / step);
+    const key = `${side}:${column}:${row}`;
+    if (key === previous) return;
+    previous = key;
+    if (live.has(key)) return;
+    if (live.size >= 48) {
+      const oldest = live.keys().next().value!;
+      live.get(oldest)?.remove();
+      live.delete(oldest);
+    }
+
+    const pixel = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    pixel.setAttribute('x', String(column * step));
+    pixel.setAttribute('y', String(row * step));
+    pixel.setAttribute('width', String(step));
+    pixel.setAttribute('height', String(step));
+    pixel.setAttribute('fill', '#101010');
+    pixel.style.transformBox = 'fill-box';
+    pixel.style.transformOrigin = 'center';
+    grid.append(pixel);
+    live.set(key, pixel);
+
+    const duration = 200 + Math.random() * 100;
+    pixel.animate({ transform: ['scale(1)', 'scale(0)'] }, {
+      delay: duration - 100, duration: 500, easing: 'cubic-bezier(.3,.41,.04,1.01)',
+    });
+    const fade = pixel.animate(
+      [{ opacity: 1 }, { opacity: .64, offset: .45 }, { opacity: 0 }],
+      { duration, fill: 'forwards' },
+    );
+    fade.onfinish = () => {
+      pixel.remove();
+      if (live.get(key) === pixel) live.delete(key);
+    };
+  }
+
+  function sync() {
+    reset();
+    window.removeEventListener('pointermove', move);
+    if (document.hidden || !motion.matches) return;
+    bounds = grids.map(grid => grid.getBoundingClientRect());
+    if (bounds.some(b => b.width > 0)) window.addEventListener('pointermove', move, { passive: true });
+  }
+
+  if (grids.length && step > 0) {
+    const observer = new ResizeObserver(sync);
+    for (const grid of grids) observer.observe(grid);
+    motion.addEventListener('change', sync);
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('pageshow', sync);
+    window.addEventListener('pagehide', reset);
+  }
+</script>

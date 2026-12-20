@@ -24,6 +24,7 @@
   --text: "TNR Latin", var(--cjk), "Times New Roman", Times, "Liberation Serif", serif;
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --wide: 60rem;
+  --page-width: calc(var(--wide) + 48px);
   --measure: 44rem;
   --ease: cubic-bezier(.2, .7, .2, 1);
 }
@@ -37,7 +38,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .caption { font: 12px/1.5 var(--sans); letter-spacing: .06em; color: var(--soft); font-variant-numeric: tabular-nums; }
 
-.site, main { max-width: calc(var(--wide) + 48px); margin: 0 auto; padding: 0 24px; }
+.site, main { max-width: var(--page-width); margin: 0 auto; padding: 0 24px; }
 main { padding-bottom: 120px; }
 .wide .site, .wide main { max-width: calc(80rem + 48px); }
 
