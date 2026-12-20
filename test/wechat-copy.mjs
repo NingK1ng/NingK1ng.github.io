@@ -1,0 +1,156 @@
+// Optional component test after npm run build. The origin, local documents,
+// clipboard and images are test fixtures. No network or system clipboard.
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { splitFrontMatter } from '../src/lib/github.js';
+
+const { chromium } = createRequire(import.meta.url)(process.env.VIDEO_PLAYWRIGHT || 'playwright-core');
+const browser = await chromium.launch({ executablePath: process.env.VIDEO_BROWSER || undefined, headless: true });
+const origin = 'https://blog.test';
+const root = resolve('dist');
+const report = process.env.COPY_REPORT;
+const image = 'img-123.png';
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+KDvZAAAAAElFTkSuQmCC';
+const faults = [];
+const example = [
+  '## Title', '天<mark>地</mark> $x_i$ **人**', '> [!box]\n>\n> 公式',
+  '$$\\frac{1}{2}+\\sqrt{x^2}$$', '$$\\begin{bmatrix}a&b\\\\c&d\\end{bmatrix}$$',
+  '![](./' + image + ' "width=57%")', '末段',
+].join('\n\n');
+const cssTypes = { js:'text/javascript', html:'text/html', css:'text/css', woff2:'font/woff2', svg:'image/svg+xml', webp:'image/webp' };
+async function fixture(path, owner = true, markdown, pending = []) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', error => faults.push(error.message));
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin === 'https://ningk1ng.github.io' && url.pathname.startsWith('/blog-videos-') &&
+      url.pathname.endsWith('.jpg') && route.request().resourceType() === 'image') return route.abort();
+    if (url.origin !== origin || route.request().method() !== 'GET') {
+      faults.push('unexpected request: ' + url.origin + url.pathname);
+      return route.abort();
+    }
+    let name = url.pathname;
+    if (name.endsWith('/')) name += 'index.html';
+    const contentType = cssTypes[name.split('.').pop()];
+    if (!contentType) return route.abort();
+    try { await route.fulfill({ path:join(root, name), contentType }); }
+    catch { await route.abort(); }
+  });
+  await page.addInitScript(({ owner, markdown, png, image, fiction, pending }) => {
+    if (owner) localStorage.setItem('write:token', 'fixture');
+    window.copies = [];
+    Object.defineProperty(navigator, 'clipboard', { value: { write: async ([item]) => {
+      const html = await (await item.getType('text/html')).text();
+      const text = await (await item.getType('text/plain')).text();
+      window.copies.push({html, text});
+    } } });
+    if (markdown) {
+      const seed = indexedDB.open('write', 2);
+      seed.onupgradeneeded = () => {
+        const store = seed.result.createObjectStore('writer');
+        seed.result.createObjectStore('images');
+        const section = fiction ? 'fiction' : 'science';
+        store.put('test', 'active:' + section);
+        store.put({ id:'test', section, day:'2026-12-15', body:markdown, title:'Private title',
+          visibility:'draft', pending, continued:[], assets:{[image]:png} }, 'note:test');
+      };
+    }
+  }, {owner, markdown, png, image, fiction:path.includes('fiction'), pending});
+  await page.goto(origin + path);
+  if (markdown) await page.waitForSelector('.write[data-state="ready"]');
+  assert.equal(await page.locator('#wechat-copy').isVisible(), owner);
+  return page;
+}
+
+async function copy(page) {
+  await page.evaluate(() => document.getElementById('wechat-copy').click());
+  await page.waitForSelector('#wechat-copy[data-copy]');
+  const data = await page.evaluate(() => window.copies.at(-1));
+  assert.ok(data, await page.locator('#wechat-copy').getAttribute('title'));
+  const result = await page.evaluate(html => {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    return {
+      photos: [...doc.images].map(i => [i.getAttribute('src'),i.style.width]),
+      math: [...doc.querySelectorAll('[role=math]')].map(n => [n.parentElement.style.textAlign, n.textContent]),
+      marked: [...doc.querySelectorAll('span')].some(n => n.style.backgroundColor === 'rgb(255, 240, 156)'),
+      boxed: [...doc.querySelectorAll('section')].some(n => n.style.border.includes('191, 194, 186')),
+      extra: [...doc.querySelectorAll('script, svg, canvas, math, annotation, style, [class], [id], [onclick], input, button, iframe, form')].length,
+      paper: doc.body.firstElementChild.style.backgroundColor, type:doc.body.firstElementChild.style.fontFamily,
+    };
+  }, data.html);
+  assert.equal(result.extra, 0);
+  assert.equal(result.paper, 'rgb(255, 255, 255)');
+  assert.match(result.type, /Songti SC/);
+  assert.match(result.type, /Times New Roman/);
+  assert.doesNotMatch(data.html, /Private title|write:token|blob:|javascript:|\.ProseMirror|\\begin\{/i);
+  return {...data, ...result};
+}
+
+try {
+  const path = '/science/2026-12-16/';
+  const visitor = await fixture(path, false);
+  await visitor.close();
+  const page = await fixture(path);
+  const reader = await copy(page);
+  assert.equal(reader.math.length, 12);
+  assert.equal(reader.math.filter(([align]) => align === 'center').length, 11);
+  assert.equal(reader.photos.length, 1);
+  assert.match(reader.photos[0][0], /^https:\/\/blog\.test\/_astro\//);
+  assert.equal(reader.photos[0][1], '57%');
+  assert(reader.marked && reader.boxed);
+  assert.match(reader.math[0][1], /ℝD/);
+  assert.match(reader.text, /\\begin\{aligned\}/);
+  assert.equal(reader.html.includes('data-revision'), false);
+  assert.equal(await page.evaluate(() => window.copies.length), 1);
+  await page.evaluate(() => {
+    navigator.clipboard.write = () => Promise.reject(new Error('denied'));
+    document.execCommand = () => false;
+    document.getElementById('wechat-copy').click();
+  });
+  await page.waitForSelector('#wechat-copy[data-copy=error]');
+  assert.equal(await page.evaluate(() => window.copies.length), 1);
+  await page.evaluate(() => {
+    document.execCommand = action => {
+      if (action !== 'copy') return false;
+      const clipboardData = new DataTransfer();
+      document.dispatchEvent(new ClipboardEvent('copy', { clipboardData, bubbles:true, cancelable:true }));
+      window.copies.push({html:clipboardData.getData('text/html'),text:clipboardData.getData('text/plain')});
+      return true;
+    };
+  });
+  const fallback = await copy(page);
+  assert.equal(fallback.html, reader.html);
+  assert.equal(await page.evaluate(() => window.copies.length), 2);
+  if (report) await writeFile(join(report, 'article.html'), reader.html);
+  console.log('Reader OK',reader.html.length,'characters,', reader.math.length, 'math,',reader.photos.length,'photo');
+  await page.close();
+  const source = splitFrontMatter(await readFile('content'+path+'index.md', 'utf8')).body;
+  const draft = await fixture('/write/', true, source.replace(/img-[\da-f-]+\.png/, image));
+  const writer = await copy(draft);
+  assert.deepEqual(writer.math, reader.math);
+  assert(writer.boxed && writer.marked);
+  assert.equal(writer.photos[0][1], '57%');
+  assert.equal(writer.photos[0][0], 'data:image/png;base64,' + png);
+  if (report) await writeFile(join(report,'draft.html'),writer.html);
+  await draft.close();
+  const fiction = await fixture('/write/fiction/', true, example);
+  const post = await copy(fiction);
+  assert.equal(post.math.length, 3);
+  assert(post.marked && post.boxed);
+  assert.equal(post.photos.length, 1);
+  assert.match(post.html, /末段/);
+  if (report) await writeFile(join(report, 'short.html'), post.html);
+  const size = await fiction.evaluate(() => [document.documentElement.scrollWidth,innerWidth]);
+  assert(size[0] <= size[1]);
+  await fiction.close();
+  const missing = await fixture('/write/', true, '末段\n\n![](./img-lost.png)', ['img-lost.png']);
+  await missing.evaluate(() => document.getElementById('wechat-copy').click());
+  await missing.waitForSelector('#wechat-copy[data-copy=error]');
+  assert.equal(await missing.evaluate(() => window.copies.length), 0);
+  await missing.close();
+  assert.deepEqual(faults, []);
+  console.log('Science & Fiction drafts OK');
+} finally { await browser.close(); }

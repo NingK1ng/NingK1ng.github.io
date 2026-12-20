@@ -27,6 +27,8 @@ for (const section of ['science', 'fiction']) {
   const writer = section === 'science' ? '/write/' : '/write/fiction/';
   const column = page('/' + section + '/');
   const editor = page(writer);
+  const copies = doc => find(doc, 'button', n => attr(n, 'id') === 'wechat-copy' && attr(n, 'type') === 'button');
+  assert.equal(copies(editor).length, 1, writer + ' copy button');
   const slugs = existsSync(folder) ? readdirSync(folder).filter(s => !s.startsWith('.') && existsSync(folder + '/' + s + '/index.md')) : [];
   const links = find(column, 'a', n => attr(n.parentNode, 'data-day') != null);
   let visible = 0;
@@ -43,6 +45,7 @@ for (const section of ['science', 'fiction']) {
     }
     visible++;
     const article = page(path);
+    assert.equal(copies(article).length, 1, path + ' copy button');
     const dates = publicationDates(versions(file), fields.date ?? slug.slice(0, 10), fields.continued);
     const range = writingRange(dates.days[0], dates.days.at(-1));
     assert.equal(rows.length, 1, path + ' must have one public link');

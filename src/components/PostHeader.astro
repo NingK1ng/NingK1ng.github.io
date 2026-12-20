@@ -1,18 +1,30 @@
 ---
 import { shortDay, writingRange } from '../lib/writing.js';
+import CopyIcon from './CopyIcon.astro';
 const { dates: { day, days }, title, edit } = Astro.props;
 const range = writingRange(days[0], days[days.length - 1]);
 ---
 <header class="rise" style="--i: 0">
   <a class="continue" href={edit} lang="en">Edit</a>
+  <button type="button" id="wechat-copy" title="复制到微信公众号" aria-label="复制到微信公众号"><CopyIcon /></button>
   <span class="caption" lang="en">{day.slice(0, 4)}{range && ` · ${range}`}</span>
   <h1><time class="d" datetime={day}>{shortDay(day)}</time> <span class="t">{title}</span></h1>
 </header>
 
+<style>
+  #wechat-copy { display:none; float:right; color:var(--faint); padding:2px 5px; margin:-1px 8px 0 0; transition:color .25s ease; }
+  :global(.owner) #wechat-copy { display:block; }
+  #wechat-copy:hover, #wechat-copy[data-copy] { color:var(--ink); }
+</style>
+
 <script>
   import { publicationKey, waitForArticle } from '../lib/published-page.js';
+  import { bindWechatCopy } from '../scripts/wechat-copy.js';
+  import { wechatArticle } from '../lib/wechat-article.js';
 
   const article = document.querySelector<HTMLElement>('article.post')!;
+  bindWechatCopy(document.getElementById('wechat-copy')!, () =>
+    wechatArticle(article.querySelector(':scope > .prose, :scope > .text')));
   let watching = '';
   async function checkUpdate() {
     let saved;

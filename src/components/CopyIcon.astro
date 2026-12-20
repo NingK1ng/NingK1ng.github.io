@@ -1,0 +1,13 @@
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true">
+  <g class="copy-sheets">
+    <rect x="8" y="8" width="12" height="13" rx="1.8" />
+    <path d="M15.5 5V4.8c0-1-.8-1.8-1.8-1.8H5.8C4.8 3 4 3.8 4 4.8v9.4c0 1 .8 1.8 1.8 1.8H6" />
+  </g>
+  <path class="copy-check" d="m4.5 12 5 5L20 6.5" />
+  <path class="copy-error" d="M12 5v9m0 4v.5" />
+</svg>
+<style>
+  svg { display:block; width:16px; height:16px; }
+  .copy-check, .copy-error, :global([data-copy]) .copy-sheets { display:none; }
+  :global([data-copy="done"]) .copy-check, :global([data-copy="error"]) .copy-error { display:block; }
+</style>

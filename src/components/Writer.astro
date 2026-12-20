@@ -5,6 +5,7 @@ import '../styles/video.css';
 import Base from '../layouts/Base.astro';
 import TrashIcon from './TrashIcon.astro';
 import DraftIcon from './DraftIcon.astro';
+import CopyIcon from './CopyIcon.astro';
 import { displayTitle, fiction, science } from '../lib/entries.js';
 
 interface Props {
@@ -77,6 +78,7 @@ const notes = entries.filter(entry => entry.href).sort((a, b) => b.day.localeCom
           <button type="button" id="voice" class="voice-button icon" aria-label="Dictate with TypeWhisper" title="Dictate" data-stop-label="Stop dictation" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.8" width="6" height="11.6" rx="3"/><path d="M5.8 10.8v.7a6.2 6.2 0 0 0 12.4 0v-.7M12 17.7v3.5m-3 0h6"/></svg></button>
           {section === 'science' && <button type="button" id="trash-note" class="voice-button icon" aria-label="Move to trash" title="Move to trash"><TrashIcon /></button>}
           <input type="file" id="image-file" accept="image/*,video/mp4,.mp4" multiple hidden />
+          <button id="wechat-copy" type="button" class="icon" title="复制到微信公众号" aria-label="复制到微信公众号"><CopyIcon /></button>
           <button type="button" id="submit" class="icon" aria-label="Sync" title="Sync  ⌘↵"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15.5V4.5"/><path d="m7.5 9 4.5-4.5L16.5 9"/><path d="M5 15.5v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3"/></svg></button>
         </div>
       </div>
@@ -209,8 +211,8 @@ const notes = entries.filter(entry => entry.href).sort((a, b) => b.day.localeCom
   }
   @container (width < 620px) {
     .where { column-gap: 8px; }
-    .actions { gap: 0; }
-    .icon, #open summary { width: 29px; }
+    .actions { gap: 0; max-width: 100%; }
+    .icon, #open summary { width: min(29px, 9cqw); }
   }
   @container (470px <= width < 530px) {
     .icon, #open summary { width: 24px; }

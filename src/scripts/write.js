@@ -9,6 +9,7 @@ import { rememberPublication, waitForArticle } from '../lib/published-page.js';
 import { createVideoEditor, isVideoFile } from '../lib/video-editor.js';
 import { MAX_VIDEO_BYTES, resolveVideo } from '../lib/video-storage.js';
 import { bindWriterVoice, localVoiceCommand } from '../lib/writer-voice.js';
+import { bindWechatCopy } from './wechat-copy.js';
 
 const TOKEN = 'write:token';
 const $ = (id) => document.getElementById(id);
@@ -374,7 +375,7 @@ function addImages(files) {
   }).catch(() => setStatus('Could not insert the image', 'refused'));
 }
 
-async function prepare(note) {
+async function referencedImages(note) {
   const assets = {};
   for (const [name, value] of Object.entries(note.assets ?? {})) {
     if (note.body.includes(name)) assets[name] = value;
@@ -382,11 +383,33 @@ async function prepare(note) {
   for (const name of note.pending ?? []) {
     if (!note.body.includes(name)) continue;
     const blob = blobs.get(name)?.blob ?? await transact('images', 'readonly', store => store.get(name));
-    if (!blob) throw new Error('Missing image');
+    if (!blob) throw new Error('Image unavailable');
     assets[name] = toBase64(new Uint8Array(await blob.arrayBuffer()));
   }
-  return { ...note, assets, voice: editor ? editor.matchVoice(note.body, note.voice) : note.voice };
+  return assets;
 }
+
+async function prepare(note) {
+  return { ...note, assets: await referencedImages(note), voice: editor ? editor.matchVoice(note.body, note.voice) : note.voice };
+}
+
+bindWechatCopy($('wechat-copy'), async () => {
+  const target = draft;
+  await imageWork;
+  if (!editor || target !== draft || opening) throw new Error('Draft unavailable');
+  const note = { ...target, body: editor.value };
+  const [{ wechatDraft }, assets] = await Promise.all([import('../lib/wechat-draft.js'), referencedImages(note)]);
+  return wechatDraft(note.body, src => {
+    if (!src || /^(?:[a-z]+:|\/)/i.test(src)) return src;
+    const name = src.replace(/^\.\//, '');
+    const slug = note.publishedSlug || note.slug;
+    if (assets[name]) {
+      const type = name.endsWith('.jpg') ? 'jpeg' : name.split('.').pop();
+      return 'data:image/' + type + ';base64,' + assets[name];
+    }
+    return slug ? raw + '/' + slug + '/' + name : '';
+  });
+});
 
 async function sync(visibility) {
   if (sending || opening || !draft) return;
