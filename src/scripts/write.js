@@ -24,6 +24,7 @@ const actions = dialog.querySelectorAll('[data-visibility]');
 const date = $('writing-date');
 const status = $('status');
 const blobs = new Map();
+const uploads = new Map();
 const ledger = activityRecorder();
 const cached = new Map();
 const tab = crypto.randomUUID();
@@ -73,11 +74,11 @@ async function offerView({ slug, revision }) {
   const path = `/${section}/${slug}/`;
   rememberPublication(path, revision);
   page.classList.add('sending');
-  setStatus('Publishing…');
+  setStatus('Saved · Deploying…');
   const url = await waitForArticle(path, revision, () => version === publication);
   if (version !== publication) return;
   page.classList.remove('sending');
-  if (!url) return setStatus('Saved · Publication pending');
+  if (!url) return setStatus('Saved · Deployment pending');
   $('view').href = url;
   page.classList.add('submitted');
   showSaved();
@@ -89,9 +90,10 @@ function showSaved() {
 }
 
 const videoMessages = {
+  GITHUB_RATE_LIMIT: 'GitHub rate limit. Draft saved.',
   VIDEO_UNAVAILABLE: 'Video storage unavailable',
   VIDEO_UPLOAD: 'Could not upload the video',
-  VIDEO_PENDING: 'Video publishing is pending. Sync again shortly.',
+  VIDEO_PENDING: 'Video not confirmed. Draft saved.',
   VIDEO_LIMIT: 'Video storage full',
   VIDEO_MISSING: 'Sync on the device where you added the video',
   VIDEO_FORMAT: 'Choose a playable MP4',
@@ -429,12 +431,12 @@ async function sync(visibility) {
       const start = Date.now();
       const tick = () => {
         const seconds = Math.floor((Date.now() - start) / 1000);
-        status.textContent = 'Publishing… ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+        status.textContent = 'Processing video… ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
       };
       tick();
       timer = setInterval(tick, 1000);
     } else {
-      status.textContent = phase === 'upload' ? 'Uploading… ' + sent + '/' + total : 'Syncing…';
+      status.textContent = phase === 'upload' ? 'Uploading… ' + sent + '/' + total : 'Saving article…';
     }
   }
   const trashButton = $('trash-note');
@@ -456,7 +458,7 @@ async function sync(visibility) {
       const token = localStorage.getItem(TOKEN);
       const result = await synchronizeWriter({
         token, state: { ...state, key: latest.key || state.key, pendingRetire: current?.pendingRetire, voiceTotals: current?.voiceTotals },
-        primaryId: draft.id, loadVideo: videos.loadVideo, onVideoProgress,
+        primaryId: draft.id, loadVideo: videos.loadVideo, onVideoProgress, uploads, verifyOnDeploy: true,
         notes: [await prepare(draft)], events: mergeActivity(latest.known, latest.local, ledger.events),
         apply: async notes => {
           await transact('writer', 'readwrite', store => {
@@ -520,6 +522,7 @@ async function showSync() {
   $('publish-label').textContent = date.hidden ? '保存修改' : '直接发布';
   const empty = !title.value.trim() && !editor.value.trim() && !draft.videos?.length;
   for (const button of actions) button.disabled = empty && !state.bases?.[draft.id];
+  if (page.classList.contains('sending')) dialog.querySelector('[data-visibility="public"]').disabled = true;
   $('sync-error').textContent = '';
   dialog.showModal();
   dialog.focus({ preventScroll: true });

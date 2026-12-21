@@ -113,3 +113,96 @@ test('an HTML fallback and a truncated MP4 are not proof that the media is live'
     await assert.rejects(createVideoPublisher({ sleep:async()=>{}, request })(note), {code:'VIDEO_PENDING'});
   }
 });
+
+test('web publication survives a lost dispatch response, waits for both Git files, then leaves Pages to CI', async () => {
+  let dispatched = 0, polls = 0;
+  const request = async (url, opts) => {
+    assert.notEqual(opts.method, 'HEAD');
+    const ok = value => ({ status: 200, ok: true, json: () => value });
+    if (url.includes('blog-videos-01')) {
+      if (!dispatched) return ok(tree());
+      return ok(++polls === 1 ? tree(entry(video.id + '.mp4', video.size)) : stored);
+    }
+    if (url.includes('blog-videos-02')) return ok(tree());
+    if (url.includes('blog-video.yml')) return ok({ type: 'file', sha: 'e'.repeat(40) });
+    if (url.endsWith('/git/blobs')) return ok({ sha: 'e'.repeat(40) });
+    assert.ok(url.endsWith('/dispatches'));
+    dispatched++;
+    throw new TypeError('lost response');
+  };
+  const publish = createVideoPublisher({ request, sleep: async () => {}, verifyOnDeploy: true,
+    loadVideo: async () => ({ bytes, poster }) });
+  const [asset] = await publish(note);
+  assert.equal(asset.id, video.id);
+  assert.equal(polls, 2);
+  assert.equal(dispatched, 1);
+});
+
+test('a failed upload resumes from confirmed parts and cannot dispatch a changed draft', async () => {
+  const data = new Uint8Array(6 * 1024 * 1024 + 128);
+  data.set(bytes);
+  const clip = { id: createHash('sha256').update(data).digest('hex'), size: data.length };
+  const draft = { ...note, videos: [clip] };
+  const uploads = new Map();
+  let first = 0, rest = 0, failed = true, sent = 0, changed = true;
+  const request = async (url, opts) => {
+    const ok = value => ({ status: 200, ok: true, json: () => value });
+    if (url.includes('blog-videos-')) return ok(sent && url.includes('blog-videos-01')
+      ? tree(entry(clip.id + '.mp4', clip.size), entry(clip.id + '.jpg', poster.length)) : tree());
+    if (url.includes('blog-video.yml')) return ok({ type: 'file', sha: 'e'.repeat(40) });
+    const body = JSON.parse(opts.body);
+    if (url.endsWith('/git/blobs')) {
+      if (body.content.length > 1000) {
+        first++;
+        return ok({ sha: 'a'.repeat(40) });
+      }
+      if (body.content.length > 100) {
+        rest++;
+        if (failed) return { status: 503, ok: false };
+      }
+      return ok({ sha: 'b'.repeat(40) });
+    }
+    assert.ok(url.endsWith('/dispatches'));
+    assert.deepEqual(body.client_payload.chunks, ['a'.repeat(40), 'b'.repeat(40)]);
+    sent++;
+    return { status: 204, ok: true };
+  };
+  const send = () => createVideoPublisher({ request, uploads, verifyOnDeploy: true, sleep: async () => {},
+    loadVideo: async () => ({ bytes: data, poster }),
+    verifyCurrent: async () => { if (changed) throw Object.assign(new Error(), { code: 'WRITER_CHANGED' }); },
+  })(draft);
+  await assert.rejects(send(), { code: 'VIDEO_UPLOAD' });
+  assert.equal(rest, 3);
+  failed = false;
+  await assert.rejects(send(), { code: 'WRITER_CHANGED' });
+  assert.equal(sent, 0);
+  changed = false;
+  await send();
+  assert.equal(first, 1);
+  assert.equal(rest, 4);
+  assert.equal(sent, 1);
+  assert.equal(uploads.size, 0);
+});
+
+test('deploy gate refuses 404, fallback HTML, incomplete video, missing headers or missing cover', async () => {
+  const { waitForVideos } = await import('../scripts/wait-for-videos.mjs');
+  const asset = { ...video, project: VIDEO_PROJECTS[0], provider: 'github-pages' };
+  let pass = 0;
+  const request = async (url, opts) => {
+    assert.equal(opts.credentials, 'omit');
+    assert.equal(opts.method, 'HEAD');
+    assert.equal(opts.headers, undefined);
+    const movie = url.includes('.mp4?');
+    if (pass === 0 || (!movie && pass === 4)) return new Response(null, { status: 404 });
+    if (pass === 1) return new Response(null);
+    return new Response(null, { headers: {
+      'Content-Type': pass === 2 ? 'text/html' : movie ? 'video/mp4' : 'image/jpeg',
+      'Content-Length': String(movie ? video.size - Number(pass === 3) : poster.length),
+    } });
+  };
+  const sleep = async () => { pass++; };
+  await assert.rejects(waitForVideos([asset], { request, sleep, attempts: 5 }), /Media not ready/);
+  assert.equal(pass, 4);
+  await waitForVideos([asset], { request, sleep, attempts: 2 });
+  assert.equal(pass, 5);
+});

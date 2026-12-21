@@ -246,8 +246,7 @@ export async function syncPrivate({ token, request, notes = [], events = {}, exi
   await initializeBranch(repo);
   let result;
   const savedCommit = await repo.commit('Sync writing', async ({ commit }) => {
-    const wrapped = await repo.read(keyPath, commit);
-    const encryptedIndex = await repo.read(indexPath, commit);
+    const [wrapped, encryptedIndex] = await Promise.all([repo.read(keyPath, commit), repo.read(indexPath, commit)]);
     let secret;
     if (wrapped !== null && !encryptedIndex) throw new Error('Missing writing index');
     let needsWrap = !wrapped;
@@ -371,8 +370,8 @@ export async function syncActivity({ token, request, events, existingKey }) {
 }
 
 // Explicit projection. Private drafts and their attachments never become blobs in the public repo.
-export async function syncPublic({ token, request, notes, events, loadVideo, onVideoProgress, primaryId, verifyCurrent, draftIndex, pendingRetire = [] }) {
-  const publishVideos = createVideoPublisher({ token, request, loadVideo, onVideoProgress, verifyCurrent });
+export async function syncPublic({ token, request, notes, events, loadVideo, onVideoProgress, primaryId, verifyCurrent, draftIndex, pendingRetire = [], verifyOnDeploy = false, uploads }) {
+  const publishVideos = createVideoPublisher({ token, request, loadVideo, onVideoProgress, verifyCurrent, verifyOnDeploy, uploads });
   checkIdentities(notes);
   const repo = createRepo({ token, ...(request && { fetch: request }) });
   let outcome = {};
@@ -381,10 +380,10 @@ export async function syncPublic({ token, request, notes, events, loadVideo, onV
   let withdrawn;
   let drafts;
   const receipt = await repo.commit('Sync writing', async ({ commit }) => {
-    const previous = await repo.read(publicationPath, commit);
+    const [previous, oldCounts, oldVoice] = await Promise.all([
+      repo.read(publicationPath, commit), repo.read(activityPath, commit), repo.read(voicePath, commit),
+    ]);
     const map = previous ? JSON.parse(previous) : {};
-    const oldCounts = await repo.read(activityPath, commit);
-    const oldVoice = await repo.read(voicePath, commit);
     const voiceNotes = { ...JSON.parse(oldVoice ?? '{}').notes };
     counts = writingTotals(JSON.parse(oldCounts ?? '{}'), events);
     const changes = [];
@@ -557,7 +556,7 @@ export function activityRecorder() {
   };
 }
 
-export async function synchronizeWriter({ token, request, state, notes, events, apply, persist, loadVideo, onVideoProgress, primaryId, protectedIds = [] }) {
+export async function synchronizeWriter({ token, request, state, notes, events, apply, persist, loadVideo, onVideoProgress, primaryId, protectedIds = [], verifyOnDeploy = false, uploads }) {
   const protectedNotes = new Set(protectedIds);
   // A web action authorizes only the open article. Keep the full sync for
   // clients that explicitly request it without a primaryId.
@@ -597,7 +596,7 @@ export async function synchronizeWriter({ token, request, state, notes, events, 
     }
   }
   const publication = await syncPublic({
-    token, request, loadVideo, onVideoProgress, primaryId, verifyCurrent, pendingRetire: next.pendingRetire,
+    token, request, loadVideo, onVideoProgress, primaryId, verifyCurrent, verifyOnDeploy, uploads, pendingRetire: next.pendingRetire,
     notes: Object.values(result.publishable), events: result.activity, draftIndex: result.draftIndex,
   });
   await persist({ ...next, voiceTotals: publication.voiceTotals, pendingRetire: publication.pendingRetire });

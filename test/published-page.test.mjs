@@ -77,3 +77,13 @@ test('changing documents during a deployment cannot surface an old View link', a
   };
   assert.equal(await waitForArticle('/fiction/2026-12-16/',revision,()=>active,{request,sleep:async()=>{}}), undefined);
 });
+
+test('slow video sites can become ready after three minutes without another submit', async () => {
+  let elapsed = 0;
+  const revision = 'c'.repeat(64);
+  const url = await waitForArticle('/science/2026-12-16/', revision, () => true, {
+    sleep: async ms => { if (elapsed < 120000) assert.ok(ms <= 5000); elapsed += ms; },
+    request: async () => ({ ok: elapsed > 180000, text: () => '<article data-revision="' + revision + '"></article>' }),
+  });
+  assert.ok(url.startsWith('/science/2026-12-16/?v=cccccccccccc-'));
+});

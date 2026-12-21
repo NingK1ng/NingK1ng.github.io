@@ -4,9 +4,12 @@ export async function waitForArticle(path, revision, current, {
   request = fetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
 } = {}) {
   if (!/^[a-f0-9]{64}$/.test(revision)) return;
-  for (const delay of [0, 3000, 7000, 10000, 10000, 10000, 15000, 15000, 20000, 25000, 30000]) {
-    if (delay) await sleep(delay);
-    if (!current()) return;
+  // Most deployments finish in the first two minutes. Keep the View link
+  // responsive then, but allow a slow video rollout to finish in the background.
+  const deadline = Date.now() + 300000;
+  for (let attempt = 0; attempt < 36 && current(); attempt++) {
+    if (attempt) await sleep(attempt <= 24 ? 5000 : 15000);
+    if (!current() || Date.now() >= deadline) return;
     const url = path + '?v=' + revision.slice(0, 12) + '-' + Date.now();
     try {
       const response = await request(url, { cache: 'no-store', signal: AbortSignal.timeout(10000) });

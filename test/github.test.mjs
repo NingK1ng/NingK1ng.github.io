@@ -134,3 +134,28 @@ test('409 retries only after observing a newer branch head', async () => {
   await assert.rejects(stable.commit('Test', async () => [{ path:'test.md', content:'测试2' }]));
   assert.equal(attempts,1);
 });
+
+test('retry transient Git blob faults and observe GitHub backoff without replaying dispatch', async () => {
+  const calls = [], waits = [];
+  const replies = [
+    new TypeError('offline'),
+    { status: 201, ok: true, json: () => ({ sha: 'ok' }) },
+    { status: 403, ok: false, headers: new Headers({ 'retry-after': '4' }) },
+    { status: 200, ok: true, json: () => ({ ready: true }) },
+    new DOMException('lost response', 'TimeoutError'),
+    { status: 429, ok: false, headers: new Headers({ 'retry-after': '300' }) },
+  ];
+  const repo = createRepo({ token: 'fixture', sleep: async ms => waits.push(ms), fetch: async (url, opts) => {
+    calls.push([url, opts.method, opts.body]);
+    const reply = replies.shift();
+    if (reply instanceof Error) throw reply;
+    return reply;
+  } });
+  assert.equal((await repo.call('POST', 'git/blobs', { content: 'test' })).sha, 'ok');
+  assert.deepEqual(calls[0], calls[1]);
+  assert.ok((await repo.call('GET', 'git/trees/main')).ready);
+  await assert.rejects(repo.call('POST', 'dispatches', {}), { name: 'TimeoutError' });
+  await assert.rejects(repo.call('GET', ''), { code: 'GITHUB_RATE_LIMIT', retryAfter: 300000 });
+  assert.deepEqual(waits, [350, 4000]);
+  assert.equal(calls.filter(([url]) => url.endsWith('/dispatches')).length, 1);
+});

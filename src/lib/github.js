@@ -23,7 +23,19 @@ export function base64Bytes(text) {
   return Uint8Array.from(atob(text.replace(/\s/g, '')), (c) => c.charCodeAt(0));
 }
 
-export function createRepo({ token, repo = REPO, branch = 'main', api = 'https://api.github.com', fetch: request = globalThis.fetch.bind(globalThis) }) {
+function rateDelay(response) {
+  if (![403, 429].includes(response.status)) return;
+  const retry = response.headers?.get('retry-after');
+  if (retry && /^\d+$/.test(retry)) return Math.max(1000, Number(retry) * 1000);
+  if (response.headers?.get('x-ratelimit-remaining') === '0') {
+    const reset = Number(response.headers.get('x-ratelimit-reset'));
+    return reset ? Math.max(1000, reset * 1000 - Date.now() + 1000) : 60000;
+  }
+  if (response.status === 429) return 60000;
+}
+
+export function createRepo({ token, repo = REPO, branch = 'main', api = 'https://api.github.com',
+  fetch: request = globalThis.fetch.bind(globalThis), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   async function attempt(method, path, body) {
     const response = await request(`${api}/repos/${repo}${path ? '/' + path : ''}`, {
       method,
@@ -38,17 +50,33 @@ export function createRepo({ token, repo = REPO, branch = 'main', api = 'https:/
       body: body ? JSON.stringify(body) : undefined,
     });
     if (method === 'GET' && response.status === 404) return null;
-    if (!response.ok) throw new GitHubError(response.status, `${method} ${path} ${response.status}`);
+    if (!response.ok) {
+      const error = new GitHubError(response.status, `${method} ${path} ${response.status}`);
+      const delay = rateDelay(response);
+      if (delay) Object.assign(error, { code: 'GITHUB_RATE_LIMIT', retryAfter: delay });
+      throw error;
+    }
     return response.status === 204 ? null : response.json();
   }
 
   async function call(method, path, body) {
-    try {
-      return await attempt(method, path, body);
-    } catch (error) {
-      if (method !== 'GET' || !(error instanceof TypeError || [502, 503, 504].includes(error.status))) throw error;
-      await new Promise(resolve => setTimeout(resolve, 350));
-      return attempt(method, path, body);
+    // An identical Git blob has the same object ID. Other writes, especially
+    // dispatches and ref updates, cannot be replayed after a lost response.
+    const repeatable = method === 'GET' || (method === 'POST' && path === 'git/blobs');
+    for (let n = 0; ; n++) {
+      try {
+        return await attempt(method, path, body);
+      } catch (error) {
+        if (!repeatable || n >= 2) throw error;
+        if (error.code === 'GITHUB_RATE_LIMIT') {
+          if (n || error.retryAfter > 65000) throw error;
+          await sleep(error.retryAfter);
+          continue;
+        }
+        if (!(error instanceof TypeError || error.name === 'TimeoutError' ||
+            [408, 500, 502, 503, 504].includes(error.status))) throw error;
+        await sleep(n ? 1400 : 350);
+      }
     }
   }
 

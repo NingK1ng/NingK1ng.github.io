@@ -34,6 +34,12 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist
+      # The media project builds while we build this artifact. Never switch
+      # the public site until the MP4 and cover can both be served.
+      - name: Verify video delivery
+        if: vars.PUBLISH == 'true'
+        timeout-minutes: 5
+        run: node scripts/wait-for-videos.mjs
 
   # Publishing stays off until the repository variable PUBLISH is set to true.
   deploy:

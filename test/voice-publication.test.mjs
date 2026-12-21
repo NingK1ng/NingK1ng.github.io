@@ -440,3 +440,40 @@ test('syncing another draft does not overwrite a locally protected video edit',a
   assert.deepEqual(applied,[]);
   assert.equal(saved.bases[note.id],undefined);
 });
+
+test('a multi-day web article and its stored clip commit once while video Pages is building', async () => {
+  const { request: backend, publicFiles } = repositories();
+  const video = { id: 'e'.repeat(64), size: 82713249 };
+  const body = '测试1'.repeat(1334);
+  const original = { ...note, body, voice: null, continued: ['2026-12-12', '2026-12-13'],
+    assets: { 'img-a.png': toBase64('a'), 'img-b.png': toBase64('b'), 'img-c.png': toBase64('c') },
+    videos: [video] };
+  let state = {}, updates = 0, lookup = 0;
+  const request = async (url, opts) => {
+    assert.notEqual(opts.method, 'HEAD');
+    assert.ok(!url.endsWith('/dispatches'));
+    if (url.includes('blog-videos-')) {
+      lookup++;
+      return { ok: true, status: 200, json: () => ({ tree: url.includes('blog-videos-01') ? [
+        { path: video.id + '.mp4', type: 'blob', size: video.size },
+        { path: video.id + '.jpg', type: 'blob', size: 32058 },
+      ] : [] }) };
+    }
+    if (opts.method === 'PATCH' && !url.includes(PRIVATE_REPO)) updates++;
+    return backend(url, opts);
+  };
+  const submit = () => synchronizeWriter({ token: 'fixture', request, primaryId: original.id,
+    verifyOnDeploy: true, state, notes: [original], events: {},
+    apply: async () => [], persist: async next => { state = next; } });
+  const first = await submit();
+  const second = await submit();
+  assert.deepEqual(first.outcome, second.outcome);
+  assert.equal(updates, 1);
+  assert.equal(lookup, 2);
+  const published = splitFrontMatter(publicFiles.get(paths.article));
+  assert.equal(published.body.trim(), body);
+  assert.deepEqual(published.fields.continued, original.continued);
+  assert.equal(published.fields.videos.length, 1);
+  assert.equal(published.fields.videos[0].id, video.id);
+  assert.equal([...publicFiles.keys()].filter(p => p.endsWith('.png')).length, 3);
+});
