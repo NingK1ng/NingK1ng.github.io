@@ -55,6 +55,14 @@ function projection(doc) {
   return { text, leaves };
 }
 
+// Only the range actually committed by the editor, excluding code and math.
+export function dictatedInsertion(before, after) {
+  const from = before.selection.from;
+  const to = after.selection.to;
+  if (to <= from || before.doc.eq(after.doc)) return '';
+  return projection(after.doc.slice(from, to).content).text;
+}
+
 export function captureVoice(doc) {
   const { text, leaves } = projection(doc);
   const ranges = [];

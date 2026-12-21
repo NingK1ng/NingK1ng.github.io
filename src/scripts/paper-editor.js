@@ -18,7 +18,7 @@ import '@milkdown/crepe/theme/common/latex.css';
 import { observeTypedInput } from '../lib/typed-input.js';
 import { countWritten, writingDay } from '../lib/writing.js';
 import { layoutMath } from '../lib/math-layout.js';
-import { captureVoice, matchVoiceToDocument, restoreVoice, tagDictation, voiceOriginEdits, voiceOriginMark } from './voice-origin.js';
+import { captureVoice, dictatedInsertion, matchVoiceToDocument, restoreVoice, tagDictation, voiceOriginEdits, voiceOriginMark } from './voice-origin.js';
 
 const GAP = 24;
 const A4 = 297 / 210;
@@ -344,11 +344,15 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
   applyVoice(initialVoice);
   replacing = false;
 
+  const captureInsertion = () => {
+    const before = view.state;
+    return () => dictatedInsertion(before, view.state);
+  };
   const resetTyping = onTyped ? observeTypedInput(root, onTyped, () => {
     const position = view.state.selection.$from;
     return Array.from({ length: position.depth + 1 }, (_, depth) => position.node(depth))
       .every(node => !node.type.spec.code && !node.type.name.includes('math'));
-  }) : () => {};
+  }, desktop ? undefined : captureInsertion) : () => {};
 
   viewport.addEventListener('scroll', updateNavigation, { passive: true });
   back.addEventListener('click', () => turn(-1));
