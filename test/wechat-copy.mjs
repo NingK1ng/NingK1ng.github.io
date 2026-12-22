@@ -126,6 +126,48 @@ async function cleanedMath(page, html) {
   }, html);
 }
 
+async function checkDerivation(html) {
+  const paste = await browser.newPage({ viewport:{ width:320, height:540 }, deviceScaleFactor:2 });
+  try {
+    await paste.setContent('<main contenteditable style="width:280px;padding:10px;text-align:center"></main>');
+    const layout = await paste.evaluate(source => {
+      const doc = new DOMParser().parseFromString(source, 'text/html');
+      const formula = [...doc.querySelectorAll('[role=math]')].find(n => n.textContent.includes('√52') &&
+        n.textContent.includes('['));
+      const dest = document.querySelector('main');
+      dest.focus();
+      document.execCommand('insertHTML', false, formula.outerHTML);
+      dest.blur();
+      for (const el of dest.querySelectorAll('span')) {
+        if (!el.textContent.replace(/[\s\u200b]/g, '')) el.remove();
+      }
+      const spans = [...dest.querySelectorAll('span')];
+      const equations = spans.filter(el => el.textContent === '=' && !el.childElementCount);
+      const roots = spans.filter(el => el.textContent === '√');
+      return {
+        text:dest.textContent, fits:dest.scrollWidth <= dest.clientWidth,
+        equals:equations.map(eq => eq.getBoundingClientRect().left),
+        roots:roots.map(sign => {
+          const body = sign.nextElementSibling;
+          const rect = body.getBoundingClientRect();
+          return { height:rect.height, top:rect.top, bottom:rect.bottom,
+            stretch:sign.getBoundingClientRect().height, padding:parseFloat(getComputedStyle(body).paddingTop) };
+        }),
+      };
+    }, html);
+    assert.ok(layout.fits);
+    assert.match(layout.text, /\[3\s+4\]/);
+    assert.equal(layout.equals.length, 3);
+    assert.ok(Math.max(...layout.equals) - Math.min(...layout.equals) < 1);
+    assert.equal(layout.roots.length, 3);
+    for (const [i, root] of layout.roots.entries()) {
+      assert.ok(root.padding > 2 && root.stretch >= root.height * .98);
+      if (i) assert.ok(root.top - layout.roots[i-1].bottom > 4);
+    }
+    if (report) await paste.locator('main').screenshot({ path:join(report,'derivation-paste.png') });
+  } finally { await paste.close(); }
+}
+
 try {
   const path = '/science/2026-12-16/';
   const visitor = await fixture(path, false);
@@ -202,7 +244,14 @@ try {
   assert.ok(cleaned.includes('J(x)=[∂r1∂x1⋅⋅∂r1∂xm⋮⋱⋮∂rn∂x1⋅⋅∂rn∂xm]'));
   assert.ok(cleaned.includes('[u1u2][1001][v1v2]'));
   assert.match(published.text, /\\left\[\\begin\{array\}/);
+  await checkDerivation(published.html);
   await jacobian.close();
+  const article = splitFrontMatter(await readFile('content/science/2026-12-19/index.md', 'utf8')).body;
+  const secondDraft = await fixture('/write/', true, article.replace(/img-[\da-f-]+\.png/g, image));
+  const secondCopy = await copy(secondDraft);
+  assert.deepEqual(secondCopy.math, published.math);
+  await checkDerivation(secondCopy.html);
+  await secondDraft.close();
 
   const matrices = ['bmatrix','pmatrix','vmatrix','Vmatrix','Bmatrix','matrix','cases'];
   const matrixPage = await fixture('/write/', true, matrices.map(name =>

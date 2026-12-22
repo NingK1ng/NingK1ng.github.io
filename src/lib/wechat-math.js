@@ -38,8 +38,42 @@ function identifier(value, variant) {
   return italic || weight ? span((italic ? 'font-style:italic;' : '') + (weight ? 'font-weight:bold;' : ''), value) : value;
 }
 
+// Some TeX editors put a whole derivation into one column of an rl array.
+// Only realign continuation rows with a top-level equality. Leave ordinary
+// matrices, explicit alignment points and nested equations untouched.
+function derivation(table, level) {
+  const rows = [];
+  for (const tr of table.children) {
+    const cells = [...tr.children].filter(td => td.textContent.trim());
+    if (!cells.length) continue;
+    if (cells.length !== 1) return;
+    let group = cells[0];
+    while (group.childElementCount === 1 && ['mstyle', 'mrow'].includes(group.firstElementChild.localName)) {
+      group = group.firstElementChild;
+    }
+    const terms = [...group.children];
+    const eq = terms.findIndex(t => t.localName === 'mo' && t.textContent === '=');
+    if (eq < 0 || eq === terms.length - 1) return;
+    const lhs = terms.slice(0, eq);
+    const hasLeft = lhs.some(t => t.localName !== 'mspace' && t.textContent.trim());
+    if (hasLeft !== (rows.length === 0)) return;
+    rows.push({ lhs:hasLeft ? lhs : [], rhs:terms.slice(eq + 1) });
+  }
+  if (rows.length < 2) return;
+  const cell = 'display:table-cell;vertical-align:middle;padding:.24em 0;';
+  const render = node => typeset(node, level);
+  return span('display:inline-table;vertical-align:middle;border-spacing:0;',
+    ...rows.map(({ lhs, rhs }) => span('display:table-row;',
+      span(cell + 'text-align:right;', ...lhs.map(render), span('padding:0 .24em;', '=')),
+      span(cell + 'text-align:left;', ...rhs.map(render)))));
+}
+
 function matrix(table, level) {
   const align = (table.getAttribute('columnalign') || 'center').split(/\s+/);
+  if (align.join(' ') === 'right left') {
+    const aligned = derivation(table, level);
+    if (aligned) return aligned;
+  }
   const spacing = (table.getAttribute('columnspacing') || '0.8em').split(/\s+/);
   const rows = Array.from(table.children, tr => {
     const cells = Array.from(tr.children, (td, i) => {
@@ -81,7 +115,8 @@ export function fitMathFences(root) {
   document.body.append(probe);
   try {
     probe.querySelectorAll('[data-fence]').forEach((sample, i) => {
-      const operand = sample.dataset.fence === 'left' ? sample.nextElementSibling : sample.previousElementSibling;
+      const rootSign = sample.dataset.fence === 'root';
+      const operand = sample.dataset.fence === 'right' ? sample.previousElementSibling : sample.nextElementSibling;
       const em = parseFloat(getComputedStyle(sample).fontSize);
       const height = operand?.getBoundingClientRect().height / em;
       const glyph = glyphs[i];
@@ -89,10 +124,15 @@ export function fitMathFences(root) {
       if (!(height > 1) || !Number.isFinite(height)) return;
       // Keep a readable native size if transforms are filtered. The math
       // bars use less of the em square than brackets in the article face.
-      const bar = /[∣∥]/.test(glyph.textContent);
       const size = Math.min(1.38, height);
-      const scale = height / (size * (bar ? .63 : .88));
       glyph.style.fontSize = size.toFixed(3) + 'em';
+      if (rootSign) {
+        // In Times, the top of the radical extends above the em box.
+        glyph.style.transform = 'scaleY(' + (height / (size * .95)).toFixed(3) + ') translateY(.14em)';
+        return;
+      }
+      const bar = /[∣∥]/.test(glyph.textContent);
+      const scale = height / (size * (bar ? .63 : .88));
       glyph.style.transform = 'scaleY(' + scale.toFixed(3) + ') translateY(' + (bar ? '-.045em' : '-.08em') + ')';
     });
   } finally { probe.remove(); }
@@ -123,7 +163,13 @@ function typeset(node, level = 0) {
     }
     case 'mspace': {
       const w = node.getAttribute('width');
-      return w && spaces.test(w) && parseFloat(w) > 0 ? span('display:inline-block;width:' + w + ';', '\u200b') : '';
+      if (!w || !spaces.test(w) || !(parseFloat(w) > 0)) return '';
+      // Keep \quad between digits even when the destination removes empty spans.
+      if (w.endsWith('em')) {
+        const width = parseFloat(w);
+        return width < .2 ? '\u2009' : '\u00a0'.repeat(Math.min(32, Math.round(width * 4)));
+      }
+      return span('display:inline-block;width:' + w + ';', '\u00a0');
     }
     case 'msub': return row(typeset(base, level), script(lower, 'sub'));
     case 'msup': return row(typeset(base, level), script(lower, 'super'));
@@ -136,8 +182,12 @@ function typeset(node, level = 0) {
     }
     case 'msqrt': case 'mroot': {
       const terms = tag === 'mroot' ? [base] : children;
-      return row(tag === 'mroot' ? script(lower, 'super') : '', '√',
-        span('display:inline-block;border-top:1px solid currentColor;padding:0 .06em;', ...terms.map(c => typeset(c, level))));
+      const sign = delimiter('√', 'root');
+      sign.style.padding = '0';
+      const content = span('display:inline-block;vertical-align:middle;border-top:1px solid currentColor;' +
+        'padding:.2em .1em .04em;margin-left:-.055em;', ...terms.map(c => typeset(c, level)));
+      return span('display:inline-block;vertical-align:middle;white-space:nowrap;',
+        tag === 'mroot' ? script(lower, 'super') : '', sign, content);
     }
     case 'mover': case 'munder': case 'munderover': {
       if (tag === 'mover' && node.getAttribute('accent') === 'true') {
