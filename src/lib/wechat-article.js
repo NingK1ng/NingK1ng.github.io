@@ -1,4 +1,5 @@
 import { formula } from './wechat-math.js';
+import { styleWechatHeading } from './wechat-headings.js';
 
 // Export what the reading column renders, not the paginated editing DOM.
 // Rebuild a small allowlist so links, toolbar state and site scripts cannot
@@ -93,6 +94,7 @@ function copyNode(source, resolve) {
     style.fontWeight = css.fontWeight;
   }
   if (!['br','hr'].includes(tag)) out.append(copyChildren(source, resolve));
+  if (tag === 'h2' || tag === 'h3') styleWechatHeading(out);
   return out;
 }
 

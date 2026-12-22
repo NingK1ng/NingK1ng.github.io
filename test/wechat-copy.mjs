@@ -74,6 +74,10 @@ async function copy(page) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     return {
       photos: [...doc.images].map(i => [i.getAttribute('src'),i.style.width]),
+      headings: [...doc.querySelectorAll('h2,h3')].map(h => ({
+        text:h.textContent, align:h.style.textAlign, color:h.style.color, font:h.style.fontFamily,
+        breaks:h.querySelectorAll('br').length, fonts:[...h.querySelectorAll('span')].map(s => s.style.fontFamily),
+      })),
       math: [...doc.querySelectorAll('[role=math]')].map(n => [n.parentElement.style.textAlign, n.textContent]),
       marked: [...doc.querySelectorAll('span')].some(n => n.style.backgroundColor === 'rgb(255, 240, 156)'),
       boxed: [...doc.querySelectorAll('section')].some(n => n.style.border.includes('191, 194, 186')),
@@ -95,6 +99,19 @@ try {
   await visitor.close();
   const page = await fixture(path);
   const reader = await copy(page);
+  const [chapter, sub, box] = reader.headings;
+  assert.equal(chapter.align, 'center');
+  assert.equal(chapter.color, 'rgb(140, 48, 55)');
+  assert.match(chapter.font, /Kaiti SC/);
+  assert.equal(chapter.breaks, 1);
+  assert.match(chapter.fonts.join(), /Apple Chancery/);
+  assert.match(chapter.fonts.join(), /Didot/);
+  assert.equal(sub.align, 'left');
+  assert.equal(sub.color, 'rgb(168, 74, 81)');
+  assert.equal(sub.text, '（一）Fetz 的疑问');
+  assert.equal(box.text, 'Box 1：经典的神经元调谐研究');
+  assert.match(reader.text, /1\. Fetz 的疑问/);
+  assert.equal(await page.locator('.prose h3').first().textContent(), '1. Fetz 的疑问');
   assert.equal(reader.math.length, 12);
   assert.equal(reader.math.filter(([align]) => align === 'center').length, 11);
   assert.equal(reader.photos.length, 1);
@@ -130,12 +147,28 @@ try {
   const source = splitFrontMatter(await readFile('content'+path+'index.md', 'utf8')).body;
   const draft = await fixture('/write/', true, source.replace(/img-[\da-f-]+\.png/, image));
   const writer = await copy(draft);
+  assert.deepEqual(writer.headings, reader.headings);
   assert.deepEqual(writer.math, reader.math);
   assert(writer.boxed && writer.marked);
   assert.equal(writer.photos[0][1], '57%');
   assert.equal(writer.photos[0][0], 'data:image/png;base64,' + png);
   if (report) await writeFile(join(report,'draft.html'),writer.html);
   await draft.close();
+  const section = await fixture('/write/', true, [
+    '## 3. 实验', '### 12. **投影**', '## 审稿人视角', '### BOX 2：几何',
+    '## PT.2 [RNN](/science/) 与 $x_i$', '段落里的 1. 和 Pt.3',
+  ].join('\n\n'));
+  const sample = await copy(section);
+  assert.deepEqual(sample.headings.map(h => h.breaks), [1, 0, 0, 0, 1]);
+  assert.equal(sample.headings[1].text, '（十二）投影');
+  assert.equal(sample.headings[2].text, '审稿人视角');
+  assert.equal(sample.headings[3].text, 'BOX 2：几何');
+  assert.match(sample.html, /<strong>投影<\/strong>/);
+  assert.match(sample.html, /href="https:\/\/blog.test\/science\/"/);
+  assert.match(sample.html, /段落里的 1\. 和 Pt\.3/);
+  assert.equal(sample.math.length, 1);
+  assert.match(sample.text, /12\. 投影/);
+  await section.close();
   const fiction = await fixture('/write/fiction/', true, example);
   const post = await copy(fiction);
   assert.equal(post.math.length, 3);
