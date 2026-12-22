@@ -54,35 +54,20 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
       <slot />
     </main>
     <script is:inline>
-      // Only a click on the Fiction link starts a hold. Consume the click on the next page.
+      // Only a click on the Fiction link draws the border on its list. Consume the click on the next page.
       const fictionMotto = document.getElementById('fiction-motto');
       const fictionClick = 'motto:fiction-click';
-      let fictionTimer;
       const showMotto = (motto) => {
-        const visible = motto || (fictionTimer && fictionMotto);
         for (const line of document.querySelectorAll('.mottos .motto')) {
-          line.classList.toggle('open', line === visible);
+          line.classList.toggle('open', line === motto);
         }
       };
-      const endFictionHold = () => {
-        clearTimeout(fictionTimer);
-        fictionTimer = undefined;
-        fictionMotto.classList.remove('open');
-      };
-      const holdFiction = () => {
-        clearTimeout(fictionTimer);
-        fictionTimer = setTimeout(endFictionHold, 10_000);
-        showMotto(fictionMotto);
-      };
-      const dismissMottos = () => {
-        endFictionHold();
-        showMotto(null);
-      };
       try {
-        const pending = sessionStorage.getItem(fictionClick);
-        if (pending) {
-          sessionStorage.removeItem(fictionClick);
-          if (location.pathname === '/fiction/' && !location.hash && Date.now() < Number(pending)) holdFiction();
+        const [until, open] = JSON.parse(sessionStorage.getItem(fictionClick) || '[]');
+        sessionStorage.removeItem(fictionClick);
+        if (location.pathname === '/fiction/' && !location.hash && Date.now() < until) {
+          fictionMotto.dataset.clicked = '';
+          if (open) showMotto(fictionMotto);
         }
       } catch { /* Storage may be disabled. Same-page clicks and hover still work. */ }
 
@@ -109,12 +94,12 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
           if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
           if (link.matches('nav .here') && location.pathname === link.pathname) {
             event.preventDefault();
-            if (motto === fictionMotto) holdFiction();
             if (location.hash) history.replaceState(history.state, '', location.pathname + location.search);
             window.scrollTo(0, 0);
+            if (motto === fictionMotto) window.dispatchEvent(new Event('fiction-click'));
             window.dispatchEvent(new Event('refresh-column'));
           } else if (motto === fictionMotto) {
-            try { sessionStorage.setItem(fictionClick, String(Date.now() + 30_000)); } catch {}
+            try { sessionStorage.setItem(fictionClick, JSON.stringify([Date.now() + 30_000, motto.classList.contains('open')])); } catch {}
           } else if (link.classList.contains('name') && location.pathname === link.pathname && matchMedia('(hover: none)').matches && event.detail) {
             event.preventDefault();
             if (motto.classList.contains('open')) hide();
@@ -129,16 +114,16 @@ const { title, section = 'home', description = 'I make human slop instead of AI 
         if (hovered) showMotto(document.getElementById(hovered.getAttribute('aria-describedby')));
       };
       window.addEventListener('pageshow', restoreHover);
-      window.addEventListener('pagehide', dismissMottos);
+      window.addEventListener('pagehide', () => showMotto(null));
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) dismissMottos();
+        if (document.hidden) showMotto(null);
         else restoreHover();
       });
       document.addEventListener('pointerdown', (event) => {
-        if (!event.target.closest(mottoTriggers)) dismissMottos();
+        if (!event.target.closest(mottoTriggers)) showMotto(null);
       });
       document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') dismissMottos();
+        if (event.key === 'Escape') showMotto(null);
       });
     </script>
   </body>

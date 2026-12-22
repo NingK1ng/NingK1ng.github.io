@@ -1,0 +1,246 @@
+<style is:global>
+  /* Over the list, so a long one slides beneath the paper at the edges instead of through the letters. */
+  .fiction-border {
+    position: fixed; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; user-select: none;
+    & .paper {
+      position: absolute; inset: 0;
+      background:
+        linear-gradient(var(--paper) var(--top), transparent calc(var(--top) + 5px)),
+        linear-gradient(to top, var(--paper) var(--foot), transparent calc(var(--foot) + 26px)),
+        linear-gradient(to right, var(--paper) var(--side), transparent calc(var(--side) + 4px)),
+        linear-gradient(to left, var(--paper) var(--side), transparent calc(var(--side) + 4px));
+    }
+    & svg { position: absolute; width: 100%; height: 100%; font-family: var(--serif); }
+    & .letter { fill: var(--ink); }
+    & .question { fill: var(--soft); }
+    & .rule { stroke: var(--faint); }
+    & .mark { fill: var(--seal); }
+  }
+  /* The motto is on the border now. With no transition it cannot also fade out beside the name. */
+  .motto.lifted { visibility: hidden; transition: none; }
+</style>
+
+<script>
+  // A click on Fiction lifts the motto from the header to the top edge of the
+  // window. A question then draws the rest of the border, and all of it leaves.
+  const question = 'Does imagination have borders?';
+  const ease = 'cubic-bezier(.2, .7, .2, 1)';
+  const stroke = 'cubic-bezier(.5, .05, .2, 1)';
+  const link = document.querySelector('.site nav a[href="/fiction/"]')!;
+  const name = document.querySelector('.site .name')!;
+  const motto = document.getElementById('fiction-motto')!;
+  const [english, chinese] = motto.querySelectorAll<HTMLElement>(':scope > span');
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const ruler = document.createElement('canvas').getContext('2d')!;
+  const family = getComputedStyle(motto).fontFamily;
+
+  function add(parent: Element, tag: string, attributes: Record<string, string | number>, text = '') {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag) as SVGElement;
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+
+  // Kerned offsets, so every character of the motto can travel on its own.
+  function set(text: string, size: number, tracking = 0) {
+    ruler.font = `100px ${family}`;
+    const at = (i: number) => ruler.measureText(text.slice(0, i)).width * size / 100 + i * tracking;
+    return { text, size, offsets: Array.from(text, (_, i) => at(i)), width: at(text.length) - tracking, x: 0, y: 0 };
+  }
+
+  function layout(w: number, h: number) {
+    const tight = w < 700; // The two languages no longer fit on one edge.
+    const slim = name.getBoundingClientRect().left < 44; // No margins: the sides move out into the gutters.
+    const [edge, rail, turn, fine] = slim ? [7, 14.5, 8, 9.5] : [12, 21, 13, 11.5];
+    const top = tight ? 17.5 : slim ? 21.5 : 23.5;
+    const en = set(english.textContent!, tight ? 13 : 17.5);
+    const zh = set(chinese.textContent!, tight ? 12.5 : 16.5, tight ? 1.25 : 1);
+    const paper = { top: top + (tight ? 4.5 : 6.5), foot: rail + (slim ? 9 : 14), side: rail + 2.5 };
+    en.y = top;
+    if (tight) {
+      zh.y = h - edge - zh.size * .14;
+      en.x = (w - en.width) / 2;
+      zh.x = (w - zh.width) / 2;
+      const from = top + 20, to = h - edge - zh.size - 14;
+      const rules = [en, zh].flatMap(line => {
+        const y = line.y - line.size * (line === en ? .22 : .36);
+        return [[line.x - 12, edge, y], [line.x + line.width + 12, w - edge, y]];
+      });
+      return { tight, fine, paper, en, zh, mark: 0, rules, paths: [`M${w - rail} ${from}V${to}`, `M${rail} ${to}V${from}`] };
+    }
+    const gap = 32, width = en.width + gap + zh.width;
+    en.x = (w - width) / 2;
+    zh.x = en.x + en.width + gap;
+    zh.y = top;
+    const corner = (dx: number, dy: number) => `a${turn} ${turn} 0 0 1 ${dx * turn} ${dy * turn}`;
+    const path = `M${en.x + width + 28} ${rail}H${w - rail - turn}${corner(1, 1)}V${h - rail - turn}${corner(-1, 1)}` +
+      `H${rail + turn}${corner(-1, -1)}V${rail + turn}${corner(1, -1)}H${en.x - 28}`;
+    return { tight, fine, paper, en, zh, mark: en.x + en.width + gap / 2, rules: [], paths: [path] };
+  }
+
+  // Up first and sideways after, so nothing passes through the name.
+  const up = (t: number) => 1 - (1 - Math.min(1, t / .52)) ** 3;
+  const along = (t: number) => {
+    const u = Math.max(0, (t - .12) / .88);
+    return 1 - (1 - u * u * (3 - 2 * u)) ** 1.7;
+  };
+  const beats = Array.from({ length: 17 }, (_, i) => i / 16);
+
+  function letters(svg: Element, line: ReturnType<typeof set>, span: HTMLElement, lift: boolean, wait: number, height: number) {
+    const run = span.firstChild as Text, size = parseFloat(getComputedStyle(span).fontSize), range = document.createRange();
+    ruler.font = `${size}px ${family}`;
+    const ascent = ruler.measureText('N').fontBoundingBoxAscent;
+    return Array.from(line.text).flatMap((character, i) => {
+      if (character === ' ') return [];
+      const x = line.x + line.offsets[i], y = line.y;
+      const node = add(svg, 'text', { class: 'letter', x, y, style: `font-size:${line.size}px;transform-origin:${x}px ${y}px` }, character);
+      if (!lift) {
+        // Nothing was showing beside the name, as on a phone. Surface in place, from the inner side.
+        const from = calm.matches ? 0 : y < height / 2 ? 9 : -9;
+        node.animate([{ opacity: 0, transform: `translateY(${from}px)` }, { opacity: 1, transform: 'none' }],
+          { duration: 800, delay: wait + i * 11, easing: ease, fill: 'both' });
+        return [node];
+      }
+      range.setStart(run, i);
+      range.setEnd(run, i + 1);
+      const box = range.getBoundingClientRect(), dx = box.left - x, dy = box.top + ascent - y, scale = size / line.size;
+      const frames: Keyframe[] = beats.map(t => ({
+        transform: `translate(${dx * (1 - along(t))}px, ${dy * (1 - up(t))}px) scale(${scale + (1 - scale) * along(t)})`,
+      }));
+      frames[0].fill = 'var(--soft)';
+      frames[16].fill = 'var(--ink)';
+      // The outermost characters leave first and make room for the rest.
+      node.animate(frames, { duration: 1100, delay: wait + (dx < 0 ? line.text.length - 1 - i : i) * 6, fill: 'both' });
+      return [node];
+    });
+  }
+
+  function border(svg: Element, d: string, fine: number, wait: number) {
+    const id = `fiction-border-${svg.childElementCount}`;
+    const defs = add(svg, 'defs', {});
+    const total = (add(defs, 'path', { id, d }) as SVGPathElement).getTotalLength();
+    const mask = add(defs, 'mask', { id: `${id}-pen`, maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: '100%', height: '100%' });
+    const pen = add(mask, 'path', { d, pathLength: 1, fill: 'none', stroke: '#fff', 'stroke-width': 30, 'stroke-dasharray': '1 1.02', 'stroke-dashoffset': 1 });
+    const group = add(svg, 'g', { mask: `url(#${id}-pen)` });
+    // Only whole questions: measure one as the browser sets it, then share out the rest of the edge.
+    const pause = '\u00a0'.repeat(4), one = question + pause;
+    const text = add(group, 'text', { class: 'question', style: `font-size:${fine}px` }, one) as SVGTextElement;
+    const times = Math.max(1, Math.round((total + fine) / (text.getComputedTextLength() + one.length * fine * .09)));
+    const phrase = Array(times).fill(question).join(pause);
+    text.textContent = phrase;
+    // Rounded down, or the last question mark falls off the path. textLength closes what remains.
+    text.style.letterSpacing = Math.floor((total - text.getComputedTextLength()) / phrase.length * 64) / 64 + 'px';
+    text.textContent = '';
+    add(text, 'textPath', { href: `#${id}`, textLength: total - 1, lengthAdjust: 'spacing' }, phrase);
+    if (calm.matches) {
+      text.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, fill: 'both' });
+      pen.setAttribute('stroke-dashoffset', '0');
+    } else {
+      pen.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }],
+        { duration: 1500 + Math.min(1500, total / 3), delay: wait + 700, easing: stroke, fill: 'both' });
+    }
+    return pen;
+  }
+
+  function draw(lift: boolean, wait: number) {
+    const layer = document.createElement('div'), paper = document.createElement('div');
+    layer.className = 'fiction-border';
+    layer.setAttribute('aria-hidden', 'true');
+    paper.className = 'paper';
+    layer.append(paper);
+    document.body.append(layer);
+    const plan = layout(layer.clientWidth, layer.clientHeight);
+    for (const [side, depth] of Object.entries(plan.paper)) paper.style.setProperty(`--${side}`, `${depth}px`);
+    paper.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 500, fill: 'both' });
+
+    lift &&= !plan.tight && !calm.matches;
+    const svg = add(layer, 'svg', {});
+    // The Chinese line starts a moment sooner, so the English one never catches up with it.
+    const line = [
+      ...letters(svg, plan.en, english, lift, wait + (lift ? 80 : 0), layer.clientHeight),
+      ...letters(svg, plan.zh, chinese, lift, wait, layer.clientHeight),
+    ];
+    if (plan.mark) {
+      const mark = add(svg, 'rect', { class: 'mark', x: plan.mark - .75, y: plan.en.y - 12.5, width: 1.5, height: 14.5 });
+      mark.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, delay: wait + 950, fill: 'both' });
+      line.push(mark);
+    }
+    const drawn = plan.rules.map(([x1, x2, y]) => {
+      const rule = add(svg, 'line', { class: 'rule', x1, x2, y1: y, y2: y, pathLength: 1, 'stroke-dasharray': 1 });
+      rule.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 1300, delay: wait + 520, easing: stroke, fill: 'both' });
+      return rule;
+    });
+    const pens = plan.paths.map(d => border(svg, d, plan.fine, wait));
+
+    // The border goes the way it came, from its first letter on.
+    function leave() {
+      if (calm.matches) {
+        layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, fill: 'forwards' });
+        return 700;
+      }
+      line.forEach((node, i) => node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 560, delay: 300 + i * 14, fill: 'forwards' }));
+      for (const rule of drawn) rule.animate([{ strokeDashoffset: 0 }, { strokeDashoffset: -1 }], { duration: 1200, delay: 300, easing: stroke, fill: 'forwards' });
+      for (const pen of pens) pen.animate([{ strokeDashoffset: 0 }, { strokeDashoffset: -1.01 }], { duration: 2300, easing: stroke, fill: 'forwards' });
+      paper.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 500, delay: 1900, fill: 'forwards' });
+      return 2400;
+    }
+    return { layer, leave };
+  }
+
+  let shown: ReturnType<typeof draw> | undefined;
+  let leaving = false;
+  let timer = 0;
+  let settling = 0;
+
+  function clear() {
+    clearTimeout(timer);
+    clearTimeout(settling);
+    shown?.layer.remove();
+    shown = undefined;
+    motto.classList.remove('lifted');
+  }
+
+  function play(wait = 0) {
+    clear();
+    shown = draw(motto.classList.contains('open'), wait);
+    leaving = false;
+    motto.classList.add('lifted');
+    motto.classList.remove('open');
+    timer = window.setTimeout(() => {
+      leaving = true;
+      timer = window.setTimeout(clear, shown!.leave());
+    }, 10_000);
+  }
+
+  function dismiss() {
+    if (!shown) return;
+    leaving = true;
+    clearTimeout(timer);
+    shown.layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, fill: 'forwards' });
+    timer = window.setTimeout(clear, 380);
+  }
+
+  // A resized window or a collapsing phone toolbar resets the border in place.
+  window.addEventListener('resize', () => {
+    clearTimeout(settling);
+    if (!shown || leaving) return;
+    settling = window.setTimeout(() => {
+      if (!shown || leaving) return;
+      shown.layer.remove();
+      shown = draw(false, 0);
+      for (const animation of shown.layer.getAnimations({ subtree: true })) animation.finish();
+    }, 90);
+  });
+  window.addEventListener('fiction-click', () => play());
+  window.addEventListener('pagehide', clear);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
+  document.addEventListener('pointerdown', event => { if (!link.contains(event.target as Node)) dismiss(); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') dismiss(); });
+
+  // Arriving from another page: let the header settle first, then lift the line from where it stood.
+  if ('clicked' in motto.dataset) {
+    delete motto.dataset.clicked;
+    play(280);
+  }
+</script>
