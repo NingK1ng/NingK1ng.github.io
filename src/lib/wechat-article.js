@@ -51,6 +51,7 @@ function copyNode(source, resolve) {
   if (source.nodeType === 3) return document.createTextNode(source.data);
   if (source.nodeType !== 1 || source.matches(skip)) return null;
   const tag = source.localName;
+  if (tag === 'span' && source.hasAttribute('data-heading')) return copyChildren(source, resolve);
   if (tag === 'img') return picture(source, resolve);
   if (source.matches('.katex, .katex-display')) {
     const content = formula(source);

@@ -94,9 +94,27 @@ async function copy(page) {
   return {...data, ...result};
 }
 
+async function checkHeadingStyles(page, root) {
+  const headings = await page.locator(root + ' :is(h2,h3)').evaluateAll(nodes =>
+    nodes.slice(0, 3).map(h => {
+      const style = getComputedStyle(h);
+      return [h.localName, style.textAlign, style.color, style.fontFamily.split(',')[0],
+        h.querySelector('[data-ordinal]')?.dataset.ordinal || null,
+        [...h.querySelectorAll('[data-heading]')].map(s => s.dataset.heading)];
+    }));
+  assert.deepEqual(headings.map(h => h.slice(0, 3)), [
+    ['h2','center','rgb(140, 48, 55)'], ['h3','left','rgb(168, 74, 81)'], ['h3','left','rgb(168, 74, 81)'],
+  ]);
+  assert.ok(headings.every(h => h[3].includes('Kaiti SC')));
+  assert.deepEqual(headings[0][5].slice(0, 2), ['part', 'part-digit']);
+  assert.equal(headings[1][4], '（一）');
+  assert.deepEqual(headings[2][5], ['box', 'box-digit']);
+}
+
 try {
   const path = '/science/2026-12-16/';
   const visitor = await fixture(path, false);
+  await checkHeadingStyles(visitor, '.prose');
   await visitor.close();
   const page = await fixture(path);
   const reader = await copy(page);
@@ -154,6 +172,7 @@ try {
   const source = splitFrontMatter(await readFile('content'+path+'index.md', 'utf8')).body;
   const draft = await fixture('/write/', true, source.replace(/img-[\da-f-]+\.png/, image));
   const writer = await copy(draft);
+  await checkHeadingStyles(draft, '.ProseMirror');
   assert.deepEqual(writer.headings, reader.headings);
   assert.deepEqual(writer.math, reader.math);
   assert(writer.boxed && writer.marked);
@@ -161,6 +180,35 @@ try {
   assert.equal(writer.photos[0][0], 'data:image/png;base64,' + png);
   if (report) await writeFile(join(report,'draft.html'),writer.html);
   await draft.close();
+  const typing = await fixture('/write/fiction/', true, '正文');
+  const body = typing.locator('.ProseMirror').first();
+  await body.click();
+  await typing.keyboard.press('End');
+  for (const line of ['## Pt.2 数学框架', '### 1. 实验', '### Box 1：测试', '**## 标题**']) {
+    await typing.keyboard.press('Enter');
+    await typing.keyboard.type(line);
+  }
+  await checkHeadingStyles(typing, '.ProseMirror');
+  await typing.keyboard.press('Enter');
+  await typing.keyboard.insertText('**### 一次输入**');
+  const titles = ['Pt.2 数学框架','1. 实验','Box 1：测试','标题','一次输入'];
+  assert.deepEqual(await body.locator('h2,h3').allTextContents(), titles);
+  await typing.waitForFunction(async () => {
+    const saved = await new Promise(resolve => {
+      const db = indexedDB.open('write', 2);
+      db.onsuccess = () => {
+        const request = db.result.transaction('writer').objectStore('writer').get('note:test');
+        request.onsuccess = () => resolve(request.result?.body);
+        db.result.close();
+      };
+    });
+    return saved?.includes('### 一次输入') && saved.includes('### 1. 实验') && !saved.includes('data-heading');
+  });
+  await typing.reload();
+  await typing.waitForSelector('.write[data-state="ready"]');
+  assert.deepEqual(await body.locator('h2,h3').allTextContents(), titles);
+  await checkHeadingStyles(typing, '.ProseMirror');
+  await typing.close();
   const section = await fixture('/write/', true, [
     '## 3. 实验', '### 12. **投影**', '## 审稿人视角', '### BOX 2：几何',
     '## PT.2 [RNN](/science/) 与 $x_i$', '段落里的 1. 和 Pt.3、Box 2',

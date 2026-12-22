@@ -194,8 +194,31 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 :is(.prose, .paper-area) .katex :is(.mathrm, .textrm, .mathbf) { font-family: "Times New Roman", Times, serif; }
 :is(.prose, .paper-area) .katex :is(.mathnormal, .mathit) { font-family: "Times New Roman", Times, serif; font-style: italic; }
 .prose p { margin: 0 0 1.15em; }
-.prose h2, .prose h3 { margin: 2em 0 .6em; font-weight: normal; line-height: 1.5; }
-.prose h2 { font-size: 21px; } .prose h3 { font-size: 18px; }
+.prose h2 { margin: 42px 0 12.6px; }
+.prose h3 { margin: 36px 0 10.8px; }
+:is(.prose, .write .paper-area .milkdown .ProseMirror) :is(h2, h3) {
+  --unit: calc(var(--paper-font, 17px) / 17);
+  --hand: "Apple Chancery", "Palatino Linotype", Palatino, Georgia, serif;
+  --figures: Didot, "Bodoni 72", "Times New Roman", serif;
+  font-family: "Kaiti SC", STKaiti, KaiTi, "Songti SC", STSong, SimSun, serif;
+  font-size: calc(19 * var(--unit)); font-weight: 400; line-height: 1.55;
+  text-align: left; color: #A84A51; break-inside: avoid;
+  &:is(h2) {
+    font-size: calc(24 * var(--unit)); line-height: 1.38;
+    text-align: center; color: #8C3037; letter-spacing: .11em;
+  }
+  & [data-heading] { letter-spacing: normal; }
+  & [data-heading=letter], & [data-heading=part], & [data-heading=box] { font-family: var(--hand); }
+  & [data-heading=digit], & [data-heading=part-digit], & [data-heading=box-digit] { font-family: var(--figures); }
+  &:is(h2) :is([data-heading=letter], [data-heading=digit]) { font-size: calc(27 * var(--unit)); }
+  & :is([data-heading=part], [data-heading=part-digit]) { font-size: calc(22 * var(--unit)); white-space: normal; }
+  & [data-break=after]::after { content: "\A"; white-space: pre; }
+  & [data-heading=box] { font-size: calc(21 * var(--unit)); }
+  & [data-heading=box-digit] { font-size: calc(20 * var(--unit)); }
+  & [data-gap=before] { margin-left: .21em; }
+  & [data-ordinal] { font-size: 0; }
+  & [data-ordinal]::before { content: attr(data-ordinal); font-size: calc(18 * var(--unit)); }
+}
 .prose a { background: linear-gradient(var(--faint), var(--faint)) 0 100% / 100% 1px no-repeat; transition: background .375s ease; }
 .prose a:hover { background-image: linear-gradient(var(--ink), var(--ink)); }
 .prose img { max-width: 100%; height: auto; display: block; margin: 1.8em auto; border-radius: 2px; }

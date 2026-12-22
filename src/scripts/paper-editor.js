@@ -2,6 +2,7 @@ import { mathInput } from './math-input.js';
 import { installMathSwitch, typesetOffscreenMath } from './math-switch.js';
 import { addPaperFormats, bindPaperFormats } from './paper-format.js';
 import { paperImage } from './paper-image.js';
+import { completeHeading, paperHeadings } from './paper-headings.js';
 import { CrepeBuilder } from '@milkdown/crepe/builder';
 import { codeMirror } from '@milkdown/crepe/feature/code-mirror';
 import { latex } from '@milkdown/crepe/feature/latex';
@@ -270,11 +271,13 @@ export async function createPaperEditor(area, { initial, initialVoice, onChange,
     (tree, file) => layoutMath(tree, file, parsingDictation)));
   crepe.addFeature(latex);
   crepe.editor.use(mathInput);
+  if (!desktop) crepe.editor.use(paperHeadings);
   addPaperFormats(crepe.editor);
   crepe.editor
     .config((ctx) => {
       ctx.update(editorViewOptionsCtx, (previous) => ({
         ...previous,
+        handleTextInput: desktop ? previous.handleTextInput : completeHeading,
         attributes: { role: 'textbox', 'aria-label': desktop ? '正文' : 'Article body', 'aria-multiline': 'true', spellcheck: 'false' },
         clipboardTextSerializer(slice) {
           return slice.content.textBetween(0, slice.content.size, '\n\n');

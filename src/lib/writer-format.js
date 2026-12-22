@@ -1,3 +1,5 @@
+import { headingMarker } from './headings.js';
+
 // A percentage in the optional Markdown title travels with each occurrence
 // of an image. Keep the original link, alt text and human title intact.
 export function imageSize(title = '') {
@@ -22,6 +24,18 @@ export function remarkWriterFormat() {
       }
     }
     if (!node.children) return;
+    // Also accept a whole heading wrapped in bold, e.g. **## Intro**.
+    const strong = node.type === 'paragraph' && node.children.length === 1 && node.children[0];
+    if (strong?.type === 'strong' && strong.children[0]?.type === 'text') {
+      const text = strong.children[0];
+      const marker = headingMarker.exec(text.value);
+      if (marker) {
+        text.value = text.value.slice(marker[0].length);
+        node.type = 'heading';
+        node.depth = marker[1].length;
+        node.children = strong.children;
+      }
+    }
     const children = node.children;
     const first = children[0];
     if (node.type === 'blockquote' && children.length > 1 && first.type === 'paragraph' &&

@@ -1,28 +1,13 @@
+import { boxLabel, headingLead } from './headings.js';
+
 const kai = '"Kaiti SC", STKaiti, KaiTi, "Songti SC", STSong, SimSun, serif';
 const hand = '"Apple Chancery", "Palatino Linotype", Palatino, Georgia, serif';
 const figures = 'Didot, "Bodoni 72", "Times New Roman", serif';
-const han = '零一二三四五六七八九';
-// A standalone Box label, never the start of a word such as "Boxplot".
-const boxLabel = /^(box)(?:(\s*)([0-9０-９]+))?(?=$|[\s:：.．、，,。)）—–-]|\p{Script=Han})/iu;
-
-function ordinal(n) {
-  if (n < 10) return han[n];
-  return (n < 20 ? '' : han[Math.floor(n / 10)]) + '十' + (n % 10 ? han[n % 10] : '');
-}
-
-// Only consume an explicit chapter marker or a separated, short ordinal.
-// A year, a decimal, 3D and Box 1 all belong to the title.
-export function headingLead(text, tag) {
-  const part = tag === 'h2' && /^pt[.．]?\s*[0-9０-９]+(?![0-9０-９]|[.．][0-9０-９])[.．、:：]?/i.exec(text);
-  const match = part || /^([0-9０-９]{1,2})(?:[.．、:：)）](?![0-9０-９])|(?=\s|$))/.exec(text);
-  if (!match) return null;
-  const label = tag === 'h2' ? match[0] : '（' + ordinal(Number(match[1].normalize('NFKC'))) + '）';
-  return { label, rest:text.slice(match[0].length).trimStart() };
-}
 
 // Work only on the sanitized clipboard tree. Use a real line break and
 // inline font declarations so the paste needs no site CSS or web fonts.
 export function styleWechatHeading(heading) {
+  heading.normalize();
   const doc = heading.ownerDocument;
   const chapter = heading.localName === 'h2';
   const color = chapter ? '#8C3037' : '#A84A51';
