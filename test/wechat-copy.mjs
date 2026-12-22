@@ -82,7 +82,7 @@ async function copy(page) {
       math: [...doc.querySelectorAll('[role=math]')].map(n => [n.parentElement.style.textAlign, n.textContent]),
       marked: [...doc.querySelectorAll('span')].some(n => n.style.backgroundColor === 'rgb(255, 240, 156)'),
       boxed: [...doc.querySelectorAll('section')].some(n => n.style.border.includes('191, 194, 186')),
-      extra: [...doc.querySelectorAll('script, svg, canvas, math, annotation, style, [class], [id], [onclick], input, button, iframe, form')].length,
+      extra: [...doc.querySelectorAll('script, svg, canvas, math, annotation, style, [class], [id], [onclick], [data-fence], input, button, iframe, form')].length,
       paper: doc.body.firstElementChild.style.backgroundColor, type:doc.body.firstElementChild.style.fontFamily,
     };
   }, data.html);
@@ -109,6 +109,21 @@ async function checkHeadingStyles(page, root) {
   assert.deepEqual(headings[0][5].slice(0, 2), ['part', 'part-digit']);
   assert.equal(headings[1][4], '（一）');
   assert.deepEqual(headings[2][5], ['box', 'box-digit']);
+}
+
+// Rich text editors can remove empty spans, zero-width spaces and transforms.
+// Verify the delimiters survive as real text on both sides of each table.
+async function cleanedMath(page, html) {
+  return page.evaluate(source => {
+    const doc = new DOMParser().parseFromString(source, 'text/html');
+    return [...doc.querySelectorAll('[role=math]')].map(formula => {
+      for (const el of formula.querySelectorAll('span')) {
+        if (!el.textContent.replace(/[\s\u200b]/g, '')) el.remove();
+        el.removeAttribute('style');
+      }
+      return formula.textContent.replace(/[\s\u200b]/g, '');
+    });
+  }, html);
 }
 
 try {
@@ -175,11 +190,30 @@ try {
   await checkHeadingStyles(draft, '.ProseMirror');
   assert.deepEqual(writer.headings, reader.headings);
   assert.deepEqual(writer.math, reader.math);
+  assert.match(writer.math[0][1], /\[x1x2⋮xD\]/);
   assert(writer.boxed && writer.marked);
   assert.equal(writer.photos[0][1], '57%');
   assert.equal(writer.photos[0][0], 'data:image/png;base64,' + png);
   if (report) await writeFile(join(report,'draft.html'),writer.html);
   await draft.close();
+  const jacobian = await fixture('/science/2026-12-19/');
+  const published = await copy(jacobian);
+  const cleaned = await cleanedMath(jacobian, published.html);
+  assert.ok(cleaned.includes('J(x)=[∂r1∂x1⋅⋅∂r1∂xm⋮⋱⋮∂rn∂x1⋅⋅∂rn∂xm]'));
+  assert.ok(cleaned.includes('[u1u2][1001][v1v2]'));
+  assert.match(published.text, /\\left\[\\begin\{array\}/);
+  await jacobian.close();
+
+  const matrices = ['bmatrix','pmatrix','vmatrix','Vmatrix','Bmatrix','matrix','cases'];
+  const matrixPage = await fixture('/write/', true, matrices.map(name =>
+    '$$\\begin{' + name + '}a&b\\\\c&d\\end{' + name + '}$$').join('\n\n'));
+  const matrixCopy = await copy(matrixPage);
+  assert.deepEqual(await cleanedMath(matrixPage, matrixCopy.html),
+    ['[abcd]', '(abcd)', '∣abcd∣', '∥abcd∥', '{abcd}', 'abcd', '{abcd']);
+  assert.equal(matrixCopy.photos.length, 0);
+  assert.match(matrixCopy.html, /scaleY\(/);
+  assert.match(matrixCopy.text, /\\begin\{pmatrix\}/);
+  await matrixPage.close();
   const typing = await fixture('/write/fiction/', true, '正文');
   const body = typing.locator('.ProseMirror').first();
   await body.click();

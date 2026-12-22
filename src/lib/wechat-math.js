@@ -54,21 +54,48 @@ function matrix(table, level) {
   return span('display:inline-table;vertical-align:middle;border-collapse:collapse;', ...rows);
 }
 
-// Brackets are the height of the content, including subscripts. Scaling a
-// bracket glyph by the number of rows clips tall entries and thickens its tips.
-function fenced(left, inner, right) {
-  function side(token, edge) {
-    if (!token) return '';
-    const square = token === '[' || token === ']';
-    const round = token === '(' || token === ')';
-    const width = square ? '.23em' : round ? '.38em' : '.1em';
-    const stroke = /[∥‖]/.test(token) ? '3px double' : '1px solid';
-    return span('display:table-cell;width:' + width + ';border-' + edge + ':' + stroke + ' currentColor;' +
-      (square ? 'border-top:1px solid currentColor;border-bottom:1px solid currentColor;' : '') +
-      (round ? 'border-radius:100%;' : ''), '\u200b');
+function tallOperand(node) {
+  while (node && ['mrow', 'mstyle'].includes(node.localName) && node.childElementCount === 1) {
+    node = node.firstElementChild;
   }
-  return span('display:inline-table;vertical-align:middle;border-spacing:0;',
-    span('display:table-row;', side(left,'left'), span('display:table-cell;vertical-align:middle;padding:0 .07em;', inner), side(right,'right')));
+  return node?.localName === 'mtable' || node?.localName === 'mfrac';
+}
+
+// An empty, bordered cell is lost when a rich text editor removes invisible
+// characters. Keep the actual delimiter even if the paste strips transforms.
+function delimiter(token, side) {
+  const glyph = span('display:inline-block;vertical-align:middle;line-height:1;font-style:normal;padding:0 .055em;', token);
+  glyph.dataset.fence = side;
+  return glyph;
+}
+
+// Measure only self-contained math copies, never the article or its images.
+// Fractions, empty rows and subscripts make a row count a poor height estimate.
+export function fitMathFences(root) {
+  const glyphs = [...root.querySelectorAll('[data-fence]')];
+  if (!glyphs.length) return;
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;contain:strict;';
+  const formulas = new Set(glyphs.map(el => el.closest('[role="math"]')));
+  for (const formula of formulas) probe.append(formula.cloneNode(true));
+  document.body.append(probe);
+  try {
+    probe.querySelectorAll('[data-fence]').forEach((sample, i) => {
+      const operand = sample.dataset.fence === 'left' ? sample.nextElementSibling : sample.previousElementSibling;
+      const em = parseFloat(getComputedStyle(sample).fontSize);
+      const height = operand?.getBoundingClientRect().height / em;
+      const glyph = glyphs[i];
+      delete glyph.dataset.fence;
+      if (!(height > 1) || !Number.isFinite(height)) return;
+      // Keep a readable native size if transforms are filtered. The math
+      // bars use less of the em square than brackets in the article face.
+      const bar = /[∣∥]/.test(glyph.textContent);
+      const size = Math.min(1.38, height);
+      const scale = height / (size * (bar ? .63 : .88));
+      glyph.style.fontSize = size.toFixed(3) + 'em';
+      glyph.style.transform = 'scaleY(' + scale.toFixed(3) + ') translateY(' + (bar ? '-.045em' : '-.08em') + ')';
+    });
+  } finally { probe.remove(); }
 }
 
 function typeset(node, level = 0) {
@@ -79,22 +106,15 @@ function typeset(node, level = 0) {
   const script = (child, placement) => span((level < 2 ? small : '') + 'vertical-align:' + placement + ';', typeset(child, level + 1));
   const stacked = (child, style = '') => span(line + (level < 2 ? small : '') + style, typeset(child, level + 1));
   switch (tag) {
-    case 'mrow': {
-      if (children.length === 3 && base.getAttribute('fence') === 'true' && upper.getAttribute('fence') === 'true' &&
-        ['mtable', 'mfrac'].includes(lower.localName) && ['[]','()','||','∥∥','‖‖'].includes(base.textContent + upper.textContent)) {
-        return fenced(base.textContent, typeset(lower, level), upper.textContent);
-      }
-      return row(...children.map(c => typeset(c, level)));
-    }
+    case 'mrow': return row(...children.map(c => typeset(c, level)));
     case 'semantics': return typeset(base, level);
     case 'annotation': case 'mphantom': return '';
     case 'mi': return identifier(value, node.getAttribute('mathvariant'));
     case 'mtext': case 'mn': case 'ms': return value;
     case 'mo': {
-      const table = node.nextElementSibling?.localName === 'mtable' ? node.nextElementSibling : node.previousElementSibling;
-      if (table?.localName === 'mtable' && node.getAttribute('fence') === 'true') {
-        const scale = Math.max(1, table.childElementCount * 1.36);
-        return span('display:inline-block;vertical-align:middle;transform:scaleY(' + scale + ');', value);
+      if (value && node.getAttribute('fence') === 'true') {
+        if (tallOperand(node.nextElementSibling)) return delimiter(value, 'left');
+        if (tallOperand(node.previousElementSibling)) return delimiter(value, 'right');
       }
       // Explicit spaces survive a paste that discards margins on inline text.
       if (operators.test(value)) return '\u2005' + value + '\u2005';

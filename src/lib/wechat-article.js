@@ -1,4 +1,4 @@
-import { formula } from './wechat-math.js';
+import { fitMathFences, formula } from './wechat-math.js';
 import { styleWechatHeading } from './wechat-headings.js';
 
 // Export what the reading column renders, not the paginated editing DOM.
@@ -125,6 +125,7 @@ export function wechatArticle(source, resolve = value => value) {
     root.append(copyChildren(source, resolve));
   }
   if (!root.textContent.trim() && !root.querySelector('img')) throw new Error('Empty article');
+  fitMathFences(root);
   // A plain-text paste gets the original TeX exactly once, even for aligned
   // equations. The rich-text paste has only the rendered characters.
   const plain = output.importNode(source, true);
