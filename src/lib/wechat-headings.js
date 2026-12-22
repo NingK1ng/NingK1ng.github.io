@@ -2,6 +2,8 @@ const kai = '"Kaiti SC", STKaiti, KaiTi, "Songti SC", STSong, SimSun, serif';
 const hand = '"Apple Chancery", "Palatino Linotype", Palatino, Georgia, serif';
 const figures = 'Didot, "Bodoni 72", "Times New Roman", serif';
 const han = '零一二三四五六七八九';
+// A standalone Box label, never the start of a word such as "Boxplot".
+const boxLabel = /^(box)(?:(\s*)([0-9０-９]+))?(?=$|[\s:：.．、，,。)）—–-]|\p{Script=Han})/iu;
 
 function ordinal(n) {
   if (n < 10) return han[n];
@@ -62,9 +64,22 @@ export function styleWechatHeading(heading) {
       }
       if (child.nodeType !== 3 || !child.data.trim()) continue;
       const lead = first && headingLead(child.data, heading.localName);
+      const box = first && !chapter && boxLabel.exec(child.data);
       first = false;
       const parts = doc.createDocumentFragment();
-      if (lead && chapter) {
+      let title = lead ? lead.rest : child.data;
+      if (box) {
+        const [prefix, word, gap, number] = box;
+        const mark = run(word, hand, '21px');
+        Object.assign(mark.style, { whiteSpace:'nowrap', lineHeight:'1', paddingRight:'.04em' });
+        if (number) {
+          const digit = run(number, figures, '20px');
+          if (!gap) digit.style.marginLeft = '.21em';
+          mark.append(gap, digit);
+        }
+        parts.append(mark);
+        title = child.data.slice(prefix.length);
+      } else if (lead && chapter) {
         const mark = run('', hand, '19px');
         mark.append(typeset(lead.label, '22px'));
         parts.append(mark);
@@ -72,7 +87,7 @@ export function styleWechatHeading(heading) {
       } else if (lead) {
         parts.append(run(lead.label, kai, '18px'));
       }
-      parts.append(typeset(lead ? lead.rest : child.data, chapter ? '27px' : '19px'));
+      parts.append(typeset(title, chapter ? '27px' : '19px'));
       child.replaceWith(parts);
     }
   }

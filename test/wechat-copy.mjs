@@ -77,6 +77,7 @@ async function copy(page) {
       headings: [...doc.querySelectorAll('h2,h3')].map(h => ({
         text:h.textContent, align:h.style.textAlign, color:h.style.color, font:h.style.fontFamily,
         breaks:h.querySelectorAll('br').length, fonts:[...h.querySelectorAll('span')].map(s => s.style.fontFamily),
+        sizes:[...h.querySelectorAll('span')].map(s => s.style.fontSize),
       })),
       math: [...doc.querySelectorAll('[role=math]')].map(n => [n.parentElement.style.textAlign, n.textContent]),
       marked: [...doc.querySelectorAll('span')].some(n => n.style.backgroundColor === 'rgb(255, 240, 156)'),
@@ -110,6 +111,12 @@ try {
   assert.equal(sub.color, 'rgb(168, 74, 81)');
   assert.equal(sub.text, '（一）Fetz 的疑问');
   assert.equal(box.text, 'Box 1：经典的神经元调谐研究');
+  assert.equal(box.color, sub.color);
+  assert.equal(box.font, sub.font);
+  assert.match(box.fonts[0], /Apple Chancery/);
+  assert.match(box.fonts[1], /Didot/);
+  assert.deepEqual(box.sizes, ['21px', '20px']);
+  assert.match(reader.text, /Box 1：经典的神经元调谐研究/);
   assert.match(reader.text, /1\. Fetz 的疑问/);
   assert.equal(await page.locator('.prose h3').first().textContent(), '1. Fetz 的疑问');
   assert.equal(reader.math.length, 12);
@@ -156,16 +163,24 @@ try {
   await draft.close();
   const section = await fixture('/write/', true, [
     '## 3. 实验', '### 12. **投影**', '## 审稿人视角', '### BOX 2：几何',
-    '## PT.2 [RNN](/science/) 与 $x_i$', '段落里的 1. 和 Pt.3',
+    '## PT.2 [RNN](/science/) 与 $x_i$', '段落里的 1. 和 Pt.3、Box 2',
+    '### Boxplot 3', '### 对照 Box 2', '### **Box１２**：投影', '### Box：附注',
   ].join('\n\n'));
   const sample = await copy(section);
-  assert.deepEqual(sample.headings.map(h => h.breaks), [1, 0, 0, 0, 1]);
+  assert.deepEqual(sample.headings.map(h => h.breaks), [1, 0, 0, 0, 1, 0, 0, 0, 0]);
   assert.equal(sample.headings[1].text, '（十二）投影');
   assert.equal(sample.headings[2].text, '审稿人视角');
   assert.equal(sample.headings[3].text, 'BOX 2：几何');
+  assert.deepEqual(sample.headings[3].fonts, box.fonts);
+  assert.deepEqual(sample.headings[3].sizes, box.sizes);
+  for (const h of sample.headings.slice(5, 7)) assert.doesNotMatch(h.fonts.join(), /Apple Chancery/);
+  assert.equal(sample.headings[7].text, 'Box１２：投影');
+  assert.deepEqual(sample.headings[7].fonts, box.fonts);
+  assert.equal(sample.headings[8].text, 'Box：附注');
+  assert.deepEqual(sample.headings[8].fonts, [box.fonts[0]]);
   assert.match(sample.html, /<strong>投影<\/strong>/);
   assert.match(sample.html, /href="https:\/\/blog.test\/science\/"/);
-  assert.match(sample.html, /段落里的 1\. 和 Pt\.3/);
+  assert.match(sample.html, /段落里的 1\. 和 Pt\.3、Box 2/);
   assert.equal(sample.math.length, 1);
   assert.match(sample.text, /12\. 投影/);
   await section.close();
