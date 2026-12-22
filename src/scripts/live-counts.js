@@ -1,5 +1,5 @@
-import { addDays, shadeScale, weekday, writingDay } from '../lib/writing.js';
-import { dayTip, heatmapGrid } from '../lib/heatmap.js';
+import { writingDay } from '../lib/writing.js';
+import { dayTip, heatmapGrid, yearShade } from '../lib/heatmap.js';
 import { readActivity, watchActivity } from './checkins.js';
 import typed from '../../data/typed-activity.json';
 
@@ -30,8 +30,7 @@ function renderMap(section, today, counts, previous) {
   const figure = map.querySelector('.today .n');
   const number = (counts[today] ?? 0).toLocaleString('en-US');
   if (figure.textContent !== number) figure.textContent = number;
-  const start = addDays(today, -weekday(today) - 52 * 7);
-  const shade = shadeScale(Object.keys(counts).filter(day => day >= start && day <= today).map(day => counts[day]));
+  const shade = yearShade(counts, today);
   const links = new Set([...map.querySelectorAll('a.c')].map(a => a.dataset.day));
   for (const grid of map.querySelectorAll('.hm')) {
     const shifted = grid.dataset.today !== today;
@@ -48,9 +47,14 @@ function renderMap(section, today, counts, previous) {
       }
     }
   }
+  for (const dot of document.querySelectorAll(`#update-days .${section} [data-count]`)) {
+    const n = Number(dot.dataset.count);
+    dot.className = 'dot l' + shade(n);
+    dot.dataset.tip = dayTip(dot.closest('[data-day]').dataset.day, n);
+  }
 }
 
-export function startCounts(list, dayRow) {
+export function startCounts(list, dayRow, arrange) {
   const columns = ['science', 'fiction'];
   const base = { science: {}, fiction: {} };
   for (const row of list.children) {
@@ -73,13 +77,12 @@ export function startCounts(list, dayRow) {
       }
       for (const [day, n] of Object.entries(next)) {
         if (last[section][day] === n) continue;
-        const stat = dayRow(day).querySelector('.' + section + ' [data-count]');
-        stat.dataset.count = n;
-        stat.textContent = '+' + n.toLocaleString('en-US') + ' 字';
+        dayRow(day).querySelector('.' + section + ' [data-count]').dataset.count = n;
       }
       renderMap(section, today, next, last[section]);
       last[section] = next;
     }
+    arrange();
   }
   function schedule() {
     if (timer) return;

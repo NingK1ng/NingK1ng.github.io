@@ -26,6 +26,9 @@
   --wide: 60rem;
   --page-width: calc(var(--wide) + 48px);
   --measure: 44rem;
+  /* The home calendars: how wide a month is, and the least space between Science and Fiction. */
+  --month: calc(7 * 36px + 6 * 6px);
+  --gutter: 32px;
   --ease: cubic-bezier(.2, .7, .2, 1);
 }
 
@@ -83,25 +86,29 @@ a:hover .draw, a:focus-visible .draw, .draw:hover { background-size: 100% 1px; }
 .site:has(+ main > .activity) { margin-bottom: 28px; }
 .activity { position: relative; margin-bottom: 32px; }
 .range-toggle {
-  position: absolute; right: 0; top: 0; z-index: 1;
+  position: absolute; inset: 0 0 auto; z-index: 1; width: fit-content; margin-inline: auto;
   font: 12px/18px var(--sans); letter-spacing: .06em; color: var(--faint); transition: color .25s ease;
 }
 .range-toggle:hover, .range-toggle:focus-visible { color: var(--ink); outline: none; }
 .range-toggle span { display: inline-block; transition: opacity .225s ease, transform .375s var(--ease); }
 .range-toggle.turning span { opacity: 0; transform: translateY(-4px); }
-.maps { display: grid; grid-template-columns: 1fr; row-gap: 28px; column-gap: 32px; }
+.maps { display: grid; grid-template-columns: 1fr; row-gap: 28px; column-gap: var(--gutter); }
 .activity[data-range="month"] .maps, .activity[data-range="half"] .maps { grid-template-columns: 1fr 1fr; }
 
-.heatmap { min-width: 0; margin: 0; }
+/* Science keeps to the left edge of the page and Fiction to the right, mirrored about the button in the middle.
+   On a phone a long figure sends its caption to a second line; the two calendars still start level. */
+.heatmap { display: flex; flex-direction: column; min-width: 0; margin: 0; }
+.heatmap.fiction { align-items: flex-end; }
 .heatmap > .caption { display: block; width: fit-content; height: 18px; line-height: 18px; }
-.today { margin: 4px 0 12px; display: flex; align-items: baseline; gap: 10px; }
+.today { margin: 4px 0 12px; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+.fiction > .today { justify-content: flex-end; }
 .today .n { font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
-.today .caption { color: var(--faint); }
-.hm { display: none; --gap: 3px; --stagger: 9ms; }
+.today .caption { color: var(--faint); white-space: nowrap; }
+.hm { display: none; width: 100%; margin-top: auto; --gap: 3px; --stagger: 9ms; }
 .activity[data-range="month"] .hm[data-span="month"],
 .activity[data-range="half"] .hm[data-span="half"],
 .activity[data-range="year"] .hm[data-span="year"] { display: block; }
-.hm[data-span="month"] { --gap: 6px; --stagger: 14ms; max-width: calc(7 * 36px + 6 * 6px); }
+.hm[data-span="month"] { --gap: 6px; --stagger: 14ms; max-width: var(--month); }
 .hm[data-span="month"] .hm-cells { grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: none; grid-auto-flow: row; }
 .hm-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); column-gap: var(--gap); height: 18px; font: 11px/14px var(--sans); color: var(--faint); text-align: center; }
 .hm[data-span="month"] .c { border-radius: 14%; }
@@ -112,7 +119,7 @@ a:hover .draw, a:focus-visible .draw, .draw:hover { background-size: 100% 1px; }
 .hm-cells { grid-template-rows: repeat(7, auto); grid-auto-flow: column; row-gap: var(--gap); }
 .c { display: block; aspect-ratio: 1; border-radius: 22%; background: var(--empty); animation: cell .688s var(--ease) both; animation-delay: calc(var(--c) * var(--stagger)); transition: box-shadow .188s ease; }
 @keyframes cell { from { opacity: 0; transform: scale(.55); } }
-a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none; }
+a.c:hover, a.c:focus-visible, .c.marked { box-shadow: 0 0 0 1.5px var(--ink); outline: none; }
 .science .l1 { background: var(--science-1); } .science .l2 { background: var(--science-2); } .science .l3 { background: var(--science-3); } .science .l4 { background: var(--science-4); }
 .fiction .l1 { background: var(--fiction-1); } .fiction .l2 { background: var(--fiction-2); } .fiction .l3 { background: var(--fiction-3); } .fiction .l4 { background: var(--fiction-4); }
 
@@ -235,6 +242,7 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
 .missing { padding-top: 12vh; }
 
 @media (max-width: 600px) {
+  :root { --gutter: 16px; }
   body { font-size: 16px; }
   .site { padding-top: 16px; margin-bottom: 56px; }
   .site:has(+ main > .activity) { margin-bottom: 32px; }
@@ -243,7 +251,7 @@ a.c:hover, a.c:focus-visible { box-shadow: 0 0 0 1.5px var(--ink); outline: none
   /* Keep the section mark above the text until the shared line fades out. */
   .site nav .dot { transition: translate .18s var(--ease) .562s; }
   .site:has(.motto.open) nav .dot { translate: 0 -10px; transition-delay: 0s; }
-  .maps { row-gap: 24px; column-gap: 16px; }
+  .maps { row-gap: 24px; }
   .activity[data-range="half"] .maps { grid-template-columns: 1fr; }
   .hm { --gap: 1.5px; }
   .hm[data-span="month"] { --gap: 4px; max-width: none; }

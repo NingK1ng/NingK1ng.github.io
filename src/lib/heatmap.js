@@ -1,10 +1,18 @@
-import { addDays, longDate, monthName, weekday } from './writing.js';
+import { addDays, longDate, monthName, shadeScale, weekday } from './writing.js';
 
 export const dayTip = (day, n) => `${longDate(day)} · ${n === 0 ? 'nothing written' : `${n.toLocaleString('en-US')} ${n === 1 ? 'character' : 'characters'}`}`;
 
+/** The Monday on which a span of weeks up to today begins. */
+export const spanStart = (weeks, today) => addDays(today, -weekday(today) - (weeks - 1) * 7);
+
+/** One scale for all spans, from the past year, so a day keeps its shade when the span changes. */
+export function yearShade(counts, today) {
+  const start = spanStart(53, today);
+  return shadeScale(Object.keys(counts).filter((day) => day >= start && day <= today).map((day) => counts[day]));
+}
+
 export function heatmapGrid(span, today, counts, listed, shade) {
-  const lastMonday = addDays(today, -weekday(today));
-  const start = addDays(lastMonday, -(span.weeks - 1) * 7);
+  const start = spanStart(span.weeks, today);
   const cells = [];
   const months = [];
   for (let c = 0; c < span.weeks; c++) {

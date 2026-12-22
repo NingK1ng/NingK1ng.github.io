@@ -1,5 +1,7 @@
 ---
-import { shortDay, writingDay } from '../lib/writing.js';
+import { dayTip, spanStart, yearShade } from '../lib/heatmap.js';
+import { chain, dayLabel } from '../lib/update-log.js';
+import { writingDay } from '../lib/writing.js';
 
 interface Props {
   scienceCounts: Record<string, number>;
@@ -8,6 +10,8 @@ interface Props {
 const { scienceCounts, fictionCounts } = Astro.props;
 const channels = ['science', 'fiction'] as const;
 const counts = { science: scienceCounts, fiction: fictionCounts };
+const today = writingDay(Date.now());
+const shade = { science: yearShade(scienceCounts, today), fiction: yearShade(fictionCounts, today) };
 const files = import.meta.glob<Partial<Record<(typeof channels)[number], string>>>(
   '../../data/updates/*.json',
   { eager: true, import: 'default' },
@@ -15,107 +19,91 @@ const files = import.meta.glob<Partial<Record<(typeof channels)[number], string>
 const notes = Object.fromEntries(Object.entries(files).map(([path, entry]) => [
   path.slice(-15, -5), entry,
 ]));
+const said = (day: string) => channels.some((channel) => notes[day]?.[channel]?.trim());
 const days = [...new Set([...Object.keys(scienceCounts), ...Object.keys(fictionCounts), ...Object.keys(notes)])]
-  .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && channels.some((channel) =>
-    counts[channel][day] > 0 || notes[day]?.[channel]?.trim()))
+  .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && (said(day) || channels.some((channel) => counts[channel][day] > 0)))
   .sort().reverse();
-const year = writingDay(Date.now()).slice(0, 4);
-const dateLabel = (day: string) => day.startsWith(year) ? shortDay(day) : day.replaceAll('-', '.');
+// The page opens on the month calendars, five weeks long.
+const shown = chain(days.map((day) => ({ day, said: said(day) })), spanStart(5, today));
 ---
 
-<section class="updates rise" id="updates" aria-labelledby="updates-title" style="--i: 2">
-  <h2 id="updates-title">Updates</h2>
-  <form id="update-editor" class="update-editor" aria-label="Edit today's updates">
-    <div class="update-form-date caption">Today <time id="update-date"></time></div>
-    {channels.map((channel) => (
-      <label class={channel}>
-        <span class="caption">{channel === 'science' ? 'Science' : 'Fiction'}</span>
-        <input name={channel} type="text" autocomplete="off" />
-      </label>
-    ))}
-    <div class="update-actions">
-      <span class="caption" id="update-status" role="status"></span>
-      <button type="submit" disabled>Save</button>
-    </div>
-  </form>
+<section class="updates rise" id="updates" aria-labelledby="updates-title" data-commit={process.env.GITHUB_SHA} style="--i: 2">
+  <h2 class="visually-hidden" id="updates-title">Updates</h2>
   <ol id="update-days">
     {days.map((day) => (
-      <li data-day={day}>
-        <time class="caption" datetime={day}>{dateLabel(day)}</time>
-        <div class="update-day">
-          {channels.map((channel) => (
-            <div class:list={['update-line', channel]}>
-              <span class="update-stat caption">
-                <strong>{channel === 'science' ? 'Science' : 'Fiction'}</strong>
-                <span data-count={counts[channel][day] ?? 0}>+{(counts[channel][day] ?? 0).toLocaleString('en-US')} 字</span>
-              </span>
-              <p data-summary={channel} hidden={!notes[day]?.[channel]}>{notes[day]?.[channel] ?? ''}</p>
-            </div>
-          ))}
+      <li data-day={day} class:list={{ said: said(day) }} hidden={!shown.has(day)} aria-hidden={!said(day)} style={`--fade: ${shown.get(day) ?? 1}`}>
+        <div class="middle">
+          <time datetime={day}>{dayLabel(day, today)}</time>
+          {channels.map((channel) => {
+            const n = counts[channel][day] ?? 0;
+            return <span class={channel}><i class:list={['dot', `l${shade[channel](n)}`]} data-count={n} data-tip={dayTip(day, n)}></i></span>;
+          })}
         </div>
+        {channels.map((channel) => <p class={channel}>{notes[day]?.[channel]?.trim()}</p>)}
       </li>
     ))}
   </ol>
   <template id="update-day-template">
     <li>
-      <time class="caption"></time>
-      <div class="update-day">
-        {channels.map((channel) => (
-          <div class:list={['update-line', channel]}>
-            <span class="update-stat caption">
-              <strong>{channel === 'science' ? 'Science' : 'Fiction'}</strong>
-              <span data-count="0">+0 字</span>
-            </span>
-            <p data-summary={channel} hidden></p>
-          </div>
-        ))}
+      <div class="middle">
+        <time></time>
+        {channels.map((channel) => <span class={channel}><i class="dot" data-count="0"></i></span>)}
       </div>
+      {channels.map((channel) => <p class={channel}></p>)}
     </li>
   </template>
 </section>
 
 <style>
-  .updates { border-top: 1px solid var(--line); padding-top: 14px; }
-  h2 { margin: 0 0 14px; font-size: 22px; font-weight: 400; }
-  .science { --channel: var(--science-4); }
-  .fiction { --channel: var(--fiction-4); }
-  .update-editor { display: none; max-width: var(--measure); margin-bottom: 26px; }
-  :global(.owner) .update-editor { display: grid; gap: 8px; }
-  .update-form-date time { margin-left: 6px; }
-  label { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: baseline; }
-  label span, .update-stat strong { color: var(--channel); font-weight: 500; }
-  label input {
-    width: 100%; background: transparent; color: var(--ink); border: 0;
-    border-bottom: 1px solid var(--line); padding: 5px 0; font: inherit;
+  /* Facing pages under the two calendars: Science ends where its calendar ends, Fiction starts where its own does,
+     and the days run down the middle of the space between them. A day written but left without a sentence is a dot. */
+  .updates { --side: min(var(--month), 50% - var(--gutter) / 2); margin-top: 70px; }
+  :global(.activity:not([data-range="month"])) ~ .updates { --side: calc(50% - var(--gutter) / 2); }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li {
+    display: grid; align-items: baseline;
+    grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
   }
-  label input:focus { outline: none; border-color: var(--soft); }
-  .update-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .update-actions button {
-    color: var(--ink); font: 12px/1.5 var(--sans);
-    text-decoration: underline; text-underline-offset: 4px;
+  li[hidden], li:not(.said) :is(time, p), .said .dot, .dot[data-count="0"] { display: none; }
+  .said { padding: 6px 0; }
+
+  .middle { grid-area: 1 / 2; display: flex; justify-content: center; opacity: var(--fade); }
+  time { font: 12px/15px var(--sans); letter-spacing: .03em; white-space: nowrap; color: var(--faint); font-variant-numeric: tabular-nums; }
+  /* Every dot has one size. The shade alone, that of its day above, says how much was written. */
+  .dot { position: relative; display: block; width: 5px; height: 5px; margin: 5px 3px; border-radius: 50%; }
+  .dot::after { content: ""; position: absolute; inset: -5px -3px; }
+
+  p { grid-row: 2; margin: 0; font-size: 18px; line-height: 31px; text-wrap: balance; overflow-wrap: anywhere; }
+  p.science { grid-column: 1; text-align: right; color: var(--science-4); --wait: var(--science-2); }
+  p.fiction { grid-column: 3; color: var(--fiction-4); --wait: var(--fiction-2); }
+  /* Between two month calendars there is room for the date beside the sentences. */
+  @media (min-width: 736px) {
+    :global(.activity[data-range="month"]) ~ .updates p { grid-row: 1; }
   }
-  .update-actions button:disabled { color: var(--faint); cursor: default; }
-  #update-status[data-error] { color: var(--seal); }
-  ol { list-style: none; margin: 0; padding: 0; max-width: var(--measure); }
-  li { display: grid; grid-template-columns: 86px minmax(0, 1fr); }
-  li time { padding-top: 3px; }
-  .update-day {
-    display: grid; gap: 5px; position: relative;
-    padding: 0 0 21px 22px; border-left: 1px solid var(--line);
+
+  /* The author writes each sentence where it stands. */
+  p[contenteditable] { outline: 0; cursor: text; caret-color: var(--seal); transition: opacity .25s ease; }
+  p[contenteditable]:empty::before { content: "…"; color: var(--wait); }
+  li:not([data-today]) p[contenteditable]:empty:not(:hover, :focus)::before { visibility: hidden; }
+  p[aria-busy="true"] { opacity: .45; }
+  p[data-error]::after { content: attr(data-error); display: block; font: 12px/18px var(--sans); color: var(--soft); }
+  :global(.owner) .dot, :global(.owner .maps span.c) { cursor: pointer; touch-action: manipulation; }
+  /* A dot swells under the author's pointer. The area that answers the pointer keeps its size, so the next dot stays in reach. */
+  .dot, .dot::after { transition: scale .188s var(--ease); }
+  @media (hover: hover) {
+    :global(.owner) .dot:hover { scale: 1.6; }
+    :global(.owner) .dot:hover::after { scale: calc(1 / 1.6); }
   }
-  .update-day::before {
-    content: ""; position: absolute; inset: 10px auto auto -4px;
-    width: 7px; height: 1px; background: var(--soft);
+
+  @media (max-width: 600px) {
+    .updates { margin-top: 50px; }
+    p { font-size: 15.5px; line-height: 26px; }
+    time { font-size: 11px; }
   }
-  .update-line { display: grid; grid-template-columns: 125px minmax(0, 1fr); align-items: baseline; gap: 10px; }
-  .update-stat { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-  .update-stat strong { min-width: 45px; }
-  .update-line p { font-size: 16px; overflow-wrap: anywhere; margin: 0; }
-  @media (max-width: 560px) {
-    li { grid-template-columns: minmax(0, 1fr); }
-    li time { padding: 0 0 4px; }
-    .update-day { padding-left: 14px; }
-    .update-line { display: block; }
+  /* A fingertip needs more room than a dot: it can land anywhere on the dot's side. */
+  @media (hover: none) {
+    .science .dot::after { left: -120px; }
+    .fiction .dot::after { right: -120px; }
   }
 </style>
 

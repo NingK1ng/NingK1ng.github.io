@@ -1,6 +1,6 @@
 ---
-import { addDays, shadeScale, weekday } from '../lib/writing.js';
-import { dayTip as tip, heatmapGrid } from '../lib/heatmap.js';
+import { addDays } from '../lib/writing.js';
+import { dayTip as tip, heatmapGrid, yearShade } from '../lib/heatmap.js';
 
 interface Props {
   label: string;
@@ -21,10 +21,7 @@ const spans = [
   { key: 'half', weeks: 26 },
   { key: 'year', weeks: 53 },
 ];
-const lastMonday = addDays(today, -weekday(today));
-const yearStart = addDays(lastMonday, -52 * 7);
-// One scale for all spans, from the past year, so a day keeps its shade when the span changes.
-const shade = shadeScale(Object.entries(counts).filter(([day]) => day >= yearStart && day <= today).map(([, n]) => n));
+const shade = yearShade(counts, today);
 const listed = new Set(linked);
 // The page may be read days after it was built, so the browser picks today's figure from the last week.
 const recent = JSON.stringify(Object.fromEntries(Array.from({ length: 8 }, (_, i) => addDays(today, -i)).map((day) => [day, counts[day] ?? 0])));
